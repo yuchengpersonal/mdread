@@ -21,9 +21,11 @@ htmlcov/
 /.mdread-*-package.zip
 /tmp/
 
-# Generated release verification files
-/reports/**/screenshots/
-/reports/*/SHA256SUMS.txt
+# Local QA, release verification and private evidence
+/reports/
+/evidence/
+/.release-qa/
+/dist/
 
 # Local configuration and runtime output
 .env

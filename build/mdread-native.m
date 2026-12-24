@@ -24,6 +24,8 @@
 @property(nonatomic, strong) NSTask *server;
 @property(nonatomic, strong) NSPipe *serverPipe;
 @property(nonatomic, strong) NSURL *pendingTarget;
+@property(nonatomic, copy) NSString *pendingInitialDocument;
+@property(nonatomic, copy) NSArray<NSNumber *> *pendingInitialSelection;
 @property(nonatomic, strong) NSURL *serverURL;
 @property(nonatomic) NSUInteger generation;
 @property(nonatomic, strong) WKWebView *exportWebView;
@@ -152,19 +154,26 @@
     [self.webView.configuration.userContentController removeScriptMessageHandlerForName:@"mdreadSwitch"];
     [self.webView.configuration.userContentController removeScriptMessageHandlerForName:@"mdreadTitle"];
     [self.webView.configuration.userContentController removeScriptMessageHandlerForName:@"mdreadTheme"];
+    [self.webView.configuration.userContentController removeScriptMessageHandlerForName:@"mdreadSaveNew"];
 }
 
 - (void)application:(NSApplication *)sender openURLs:(NSArray<NSURL *> *)urls {
-    if (urls.count) [self openTarget:urls.firstObject];
+    if (urls.count) {
+        self.pendingInitialDocument = nil;
+        [self openTarget:urls.firstObject];
+    }
 }
 
 - (BOOL)application:(NSApplication *)sender openFile:(NSString *)filename {
+    self.pendingInitialDocument = nil;
     [self openTarget:[NSURL fileURLWithPath:filename]];
     return YES;
 }
 
 - (void)makeWindow {
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+    BOOL isolatedTest = [NSProcessInfo.processInfo.environment[@"MDREAD_ISOLATED_TEST"] isEqualToString:@"1"];
+    if (isolatedTest) config.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
     [config.userContentController addScriptMessageHandler:self name:@"mdreadOpen"];
     [config.userContentController addScriptMessageHandler:self name:@"mdreadExport"];
     [config.userContentController addScriptMessageHandler:self name:@"mdreadDirty"];
@@ -172,6 +181,7 @@
     [config.userContentController addScriptMessageHandler:self name:@"mdreadSwitch"];
     [config.userContentController addScriptMessageHandler:self name:@"mdreadTitle"];
     [config.userContentController addScriptMessageHandler:self name:@"mdreadTheme"];
+    [config.userContentController addScriptMessageHandler:self name:@"mdreadSaveNew"];
     self.webView = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
     self.webView.UIDelegate = self;
     self.webView.navigationDelegate = self;
@@ -194,14 +204,14 @@
     }
     self.window.tabbingMode = NSWindowTabbingModeDisallowed;
     self.window.backgroundColor = NSColor.windowBackgroundColor;
-    BOOL restoredFrame = [self.window setFrameUsingName:@"mdread.main"];
+    BOOL restoredFrame = !isolatedTest && [self.window setFrameUsingName:@"mdread.main"];
     NSRect frame = self.window.frame;
     if (!restoredFrame || frame.size.width < 760 || frame.size.height < 500 ||
         !NSIntersectsRect(frame, self.window.screen.visibleFrame)) {
         [self.window setContentSize:NSMakeSize(1320, 860)];
         [self.window center];
     }
-    [self.window setFrameAutosaveName:@"mdread.main"];
+    if (!isolatedTest) [self.window setFrameAutosaveName:@"mdread.main"];
     self.window.delegate = self;
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(windowDidEnterFullScreen:)
@@ -230,6 +240,7 @@
         [owner applyMagnification:1.0 + event.magnification atPoint:point];
         return nil;
     }];
+    [self synchronizeFullscreenState];
     [self showWaitingPage];
 }
 
@@ -283,6 +294,8 @@
     // 文件
     NSMenuItem *fileItem = [NSMenuItem new];
     NSMenu *fileMenu = [[NSMenu alloc] initWithTitle:@"文件"];
+    NSMenuItem *newItem = [fileMenu addItemWithTitle:@"新建文档" action:@selector(newDocument:) keyEquivalent:@"n"];
+    newItem.target = self;
     NSMenuItem *openItem = [fileMenu addItemWithTitle:@"打开文件或文件夹…" action:@selector(openMenu:) keyEquivalent:@"o"];
     openItem.target = self;
     NSMenuItem *saveItem = [fileMenu addItemWithTitle:@"保存" action:@selector(saveDocument:) keyEquivalent:@"s"];
@@ -292,10 +305,11 @@
     exportItem.target = self;
     exportItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
     [fileMenu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *toggleReading = [fileMenu addItemWithTitle:@"切换阅读 / 编辑" action:@selector(toggleReadingMode:) keyEquivalent:@"r"];
+    toggleReading.target = self;
     NSMenuItem *reload = [fileMenu addItemWithTitle:@"重新载入" action:@selector(reloadPage:) keyEquivalent:@"r"];
+    reload.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
     reload.target = self;
-    NSMenuItem *home = [fileMenu addItemWithTitle:@"阅读首页" action:@selector(openHome:) keyEquivalent:@""];
-    home.target = self;
     [fileMenu addItem:[NSMenuItem separatorItem]];
     [fileMenu addItemWithTitle:@"关闭窗口" action:@selector(performClose:) keyEquivalent:@"w"];
     fileItem.submenu = fileMenu;
@@ -330,8 +344,6 @@
     sidebar.target = self;
     sidebar.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagControl;
     [viewMenu addItemWithTitle:@"显示 / 隐藏文档大纲" action:@selector(toggleOutlineMenu:) keyEquivalent:@""].target = self;
-    NSMenuItem *editMenuToggle = [viewMenu addItemWithTitle:@"切换源码模式" action:@selector(toggleEditMenu:) keyEquivalent:@""];
-    editMenuToggle.target = self;
     [viewMenu addItem:[NSMenuItem separatorItem]];
     NSMenuItem *fit = [viewMenu addItemWithTitle:@"页面适宽" action:@selector(toggleFitMenu:) keyEquivalent:@"w"];
     fit.target = self;
@@ -402,6 +414,8 @@
 }
 
 - (void)openMenu:(id)sender { [self showOpenPanel]; }
+- (void)newDocument:(id)sender { [self runWebCommand:@"new"]; }
+- (void)toggleReadingMode:(id)sender { [self runWebCommand:@"toggle-mode"]; }
 - (void)reloadPage:(id)sender {
     [self.webView evaluateJavaScript:@"window.mdreadReload && window.mdreadReload()" completionHandler:nil];
 }
@@ -420,12 +434,27 @@
     [self applyMagnification:factor atPoint:point];
 }
 
+// AppKit owns the window state. Reapply it to every new document (including
+// reloads and server switches), not just the page alive at the window event.
+- (void)synchronizeFullscreenState {
+    BOOL fullscreen = (self.window.styleMask & NSWindowStyleMaskFullScreen) != 0;
+    NSString *source = [NSString stringWithFormat:
+        @"window.__mdreadNativeFullscreen=%@; if(window.mdreadNativeFullscreen) window.mdreadNativeFullscreen(window.__mdreadNativeFullscreen);",
+        fullscreen ? @"true" : @"false"];
+    WKUserContentController *controller = self.webView.configuration.userContentController;
+    // This controller has one native window-state user script; keep its
+    // document-start value current without accumulating old snapshots.
+    [controller removeAllUserScripts];
+    [controller addUserScript:[[WKUserScript alloc] initWithSource:source injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+    [self.webView evaluateJavaScript:source completionHandler:nil];
+}
+
 - (void)windowDidEnterFullScreen:(NSNotification *)notification {
-    [self.webView evaluateJavaScript:@"window.mdreadNativeFullscreen && window.mdreadNativeFullscreen(true)" completionHandler:nil];
+    [self synchronizeFullscreenState];
 }
 
 - (void)windowDidExitFullScreen:(NSNotification *)notification {
-    [self.webView evaluateJavaScript:@"window.mdreadNativeFullscreen && window.mdreadNativeFullscreen(false)" completionHandler:nil];
+    [self synchronizeFullscreenState];
 }
 
 - (void)applyMagnification:(CGFloat)factor atPoint:(NSPoint)point {
@@ -448,8 +477,73 @@
     NSURL *target = panel.URL;
     if (response == NSModalResponseOK && target) {
         // Start WebKit's save/switch handshake after the picker has fully closed.
-        dispatch_async(dispatch_get_main_queue(), ^{ [self openTarget:target]; });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.pendingInitialDocument = nil;
+            [self openTarget:target];
+        });
     }
+}
+
+- (void)notifyNewFileResult:(NSDictionary *)result {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
+    NSString *json = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"{\"saved\":false}";
+    NSString *script = [NSString stringWithFormat:@"window.mdreadNewFileResult && window.mdreadNewFileResult(%@)", json];
+    [self.webView evaluateJavaScript:script completionHandler:nil];
+}
+
+- (void)showSaveNewPanel:(NSDictionary *)payload {
+    if (!self.window) return;
+    NSString *name = [payload[@"name"] isKindOfClass:NSString.class] ? payload[@"name"] : @"未命名文档.md";
+    NSString *text = [payload[@"text"] isKindOfClass:NSString.class] ? payload[@"text"] : @"";
+    NSString *directory = [payload[@"directory"] isKindOfClass:NSString.class] ? payload[@"directory"] : @"";
+    NSString *base = [[name lastPathComponent] copy];
+    if (!base.length) base = @"未命名文档.md";
+    if (!base.pathExtension.length) base = [base stringByAppendingPathExtension:@"md"];
+
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    panel.canCreateDirectories = YES;
+    panel.nameFieldStringValue = base;
+    panel.message = @"将新文档保存为 Markdown 文件";
+    panel.prompt = @"保存";
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    panel.allowedFileTypes = @[@"md", @"markdown", @"mdx"];
+#pragma clang diagnostic pop
+    BOOL isDirectory = NO;
+    if (directory.length && [NSFileManager.defaultManager fileExistsAtPath:directory isDirectory:&isDirectory] && isDirectory) {
+        panel.directoryURL = [NSURL fileURLWithPath:directory isDirectory:YES];
+    }
+
+    __weak typeof(self) weakSelf = self;
+    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        MdreadApp *owner = weakSelf;
+        if (!owner) return;
+        if (response != NSModalResponseOK || !panel.URL) {
+            [owner notifyNewFileResult:@{@"saved": @NO, @"canceled": @YES}];
+            return;
+        }
+        NSURL *target = panel.URL;
+        if (!target.pathExtension.length) target = [target URLByAppendingPathExtension:@"md"];
+        NSError *error = nil;
+        BOOL written = [text writeToURL:target atomically:YES encoding:NSUTF8StringEncoding error:&error];
+        if (!written) {
+            NSAlert *alert = [NSAlert new];
+            alert.messageText = @"无法保存新文档";
+            alert.informativeText = error.localizedDescription ?: @"请检查目标目录是否可写。";
+            [alert beginSheetModalForWindow:owner.window completionHandler:nil];
+            [owner notifyNewFileResult:@{@"saved": @NO,
+                @"error": error.localizedDescription ?: @"无法写入文件"}];
+            return;
+        }
+        [owner notifyNewFileResult:@{@"saved": @YES, @"path": target.path}];
+        NSURL *parent = [target URLByDeletingLastPathComponent];
+        owner.pendingInitialDocument = target.lastPathComponent;
+        NSArray *selection = [payload[@"selection"] isKindOfClass:NSArray.class] ? payload[@"selection"] : nil;
+        owner.pendingInitialSelection = [payload[@"editing"] boolValue] && selection.count == 3 &&
+            [selection[0] isKindOfClass:NSNumber.class] && [selection[1] isKindOfClass:NSNumber.class] &&
+            [selection[2] isKindOfClass:NSNumber.class] ? selection : nil;
+        [owner openTarget:parent];
+    }];
 }
 
 - (BOOL)panel:(id)sender shouldEnableURL:(NSURL *)url {
@@ -512,6 +606,7 @@
             [owner finishSwitchCheck:YES reason:nil];
         } else {
             owner.pendingSwitchURL = nil;
+            owner.pendingInitialDocument = nil;
         }
     }];
 }
@@ -543,7 +638,7 @@
     if (target) [arguments addObject:target.path];
     // Prefer a stable origin so WKWebView keeps reading preferences between launches.
     // mdread.py moves to the next free port if another process already owns 7321.
-    [arguments addObjectsFromArray:@[@"--no-open", @"--text", @"--port", @"7321"]];
+    [arguments addObjectsFromArray:@[@"--no-open", @"--text", @"--port", [NSProcessInfo.processInfo.environment[@"MDREAD_ISOLATED_TEST"] isEqualToString:@"1"] ? @"0" : @"7321"]];
     task.arguments = arguments;
     task.currentDirectoryURL = [resources URLByAppendingPathComponent:@"mdread-root"];
     NSMutableDictionary *environment = [NSProcessInfo.processInfo.environment mutableCopy];
@@ -577,6 +672,21 @@
                     if (!owner || currentGeneration != owner.generation) return;
                     NSURL *readyURL = [NSURL URLWithString:address];
                     if (!readyURL) return;
+                    NSString *initial = owner.pendingInitialDocument;
+                    owner.pendingInitialDocument = nil;
+                    if (initial.length) {
+                        NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+                            @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"];
+                        NSString *encoded = [initial stringByAddingPercentEncodingWithAllowedCharacters:allowed];
+                        NSArray *selection = owner.pendingInitialSelection;
+                        if (selection.count == 3) {
+                            readyURL = [NSURL URLWithString:[address stringByAppendingFormat:@"?edit=1&start=%ld&end=%ld&scroll=%ld#/%@",
+                                (long)[selection[0] integerValue], (long)[selection[1] integerValue], (long)[selection[2] integerValue], encoded]];
+                        } else {
+                            readyURL = [NSURL URLWithString:[address stringByAppendingFormat:@"#/%@", encoded]];
+                        }
+                    }
+                    owner.pendingInitialSelection = nil;
                     owner.serverURL = readyURL;
                     [owner.webView loadRequest:[NSURLRequest requestWithURL:readyURL]];
                 });
@@ -645,6 +755,8 @@
             NSApp.appearance = appearance;
         } else if ([action isEqualToString:@"mdreadOpen"]) {
             [self showOpenPanel];
+        } else if ([action isEqualToString:@"mdreadSaveNew"]) {
+            if ([payload isKindOfClass:NSDictionary.class]) [self showSaveNewPanel:payload];
         } else if ([action isEqualToString:@"mdreadExport"]) {
             if ([payload isKindOfClass:NSDictionary.class]) {
                 NSString *phase = payload[@"action"];
@@ -859,6 +971,7 @@
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
     if (webView == self.exportWebView) [self waitForExportAssets:0 generation:self.exportGeneration];
+    else if (webView == self.webView) [self synchronizeFullscreenState];
 }
 
 - (void)waitForExportAssets:(NSInteger)attempt generation:(NSUInteger)generation {

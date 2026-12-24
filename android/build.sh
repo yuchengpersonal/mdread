@@ -15,7 +15,11 @@ export JAVA_HOME="${MDREAD_ANDROID_JAVA_HOME:-$(/usr/libexec/java_home -v '17+' 
 export PATH="$JAVA_HOME/bin:$PATH"
 BUILD="$BASE/.build"
 DIST="$BASE/dist"
-SIGNING="$BASE/.signing"
+SIGNING="${MDREAD_ANDROID_SIGNING_DIR:-$BASE/.signing}"
+if [[ -n "${MDREAD_ANDROID_SIGNING_DIR:-}" && (! -f "$SIGNING/password" || ! -f "$SIGNING/mdread.p12") ]]; then
+  echo "The requested existing signing directory is incomplete." >&2
+  exit 1
+fi
 mkdir -p "$BUILD/tmp" "$DIST"
 export TMPDIR="$BUILD/tmp"
 if [[ ! -f "$ANDROID_JAR" || ! -x "$TOOLS/aapt2" ]]; then
@@ -28,6 +32,7 @@ trap 'rm -rf "$STAGE"' EXIT
 ASSETS="$STAGE/assets"
 mkdir -p "$ASSETS/reader" "$STAGE/classes" "$STAGE/dex"
 cp -R "$PROJECT/view" "$ASSETS/reader/view"
+cp "$PROJECT/LICENSE" "$PROJECT/THIRD_PARTY_NOTICES.md" "$ASSETS/reader/"
 cp "$SRC/web/"* "$ASSETS/reader/view/"
 python3 - "$ASSETS/reader/view/index.html" <<'PY'
 from pathlib import Path

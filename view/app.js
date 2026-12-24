@@ -11,9 +11,13 @@
 
   const LSK = { set: 'mdread:settings', recent: 'mdread:recent' };
   const VIRTUAL_SESSION_KEY = 'mdread:virtual-workspace';
+  const COMPOSER_DRAFT_KEY = 'mdread:new-document';
   const MATH_OPEN = '\uE000MDMATH';    // 私用区字符：不会出现在正常文本里
   const MATH_CLOSE = '\uE001';
   const NATIVE = !!window.webkit?.messageHandlers?.mdreadOpen;
+  const ANDROID = html.classList.contains('android-reader');
+  // Android can create new documents through SAF, but opened files stay read-only.
+  const readOnlyDocument = () => ANDROID && !state.doc?.unsaved;
   const FILE_DRAWER_WIDTH = 820;
   const OUTLINE_DRAWER_WIDTH = 1100;
   const DIAGRAM_ZOOM_STEP = 1.2;
@@ -54,6 +58,8 @@
     warning: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.8 21 20H3L12 3.8Z"/><path d="M12 9v4.6M12 16.8h.01"/></svg>',
     caution: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 3.5h7.6l4.7 4.7v7.6l-4.7 4.7H8.2l-4.7-4.7V8.2l4.7-4.7Z"/><path d="M12 7.6v5M12 16.4h.01"/></svg>',
     info: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.2M12 7.8h.01"/></svg>',
+    eye: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.6 12S6.2 6 12 6s9.4 6 9.4 6-3.6 6-9.4 6S2.6 12 2.6 12Z"/><circle cx="12" cy="12" r="2.6"/></svg>',
+    pencil: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4.5L20 8.5 15.5 4 4 15.5V20Z"/><path d="m13.8 5.7 4.5 4.5"/></svg>',
   };
 
   const state = {
@@ -90,6 +96,15 @@
     diagram: null,
     themeScheme: null,
     pdfExportPending: false,
+    composer: {
+      title: '',
+      text: '',
+      preview: false,
+      saving: false,
+      saved: false,
+      restored: false,
+      error: '',
+    },
   };
 
   /* ------------------------------------------------------------------ */
@@ -720,7 +735,6 @@
       $('#index-status').textContent = `${state.index.files.length} 个文档`;
       updateWorkspaceUI();
       renderFiltered();
-      renderRecent();
       return;
     }
     try {
@@ -729,7 +743,6 @@
       state.index = idx;
       updateWorkspaceUI();
       renderFiltered();
-      renderRecent();
       const status = idx.error ? '文件列表更新失败' :
         !idx.ready ? '正在读取文件…' : `${allFiles().length} 个文档${idx.truncated ? ' · 索引已达上限' : ''}`;
       if ($('#index-status').textContent !== status) $('#index-status').textContent = status;
@@ -1030,6 +1043,10 @@
   /* 文档渲染                                                            */
   /* ------------------------------------------------------------------ */
   async function openDoc(path, opts = {}) {
+    if (isComposing()) {
+      if (state.composer.saving && !opts.force) return false;
+      if (!saveComposerDraftNow() && composerIsDirty()) { toast('请先保存新文档再打开其他文件'); return false; }
+    }
     const seq = ++state.loadSeq;
     const workspace = state.workspaceSeq;
     if ((state.dirty || state.savePromise) && !opts.force && !(await saveDoc({ silent: true }))) {
@@ -1076,16 +1093,17 @@
     }
     if (seq !== state.loadSeq || workspace !== state.workspaceSeq) return false;
     clearTimeout(state.autoSaveTimer);
+    setEditing(false, { silent: true, keepRendered: true });
     state.doc = { ...doc, virtual: !!doc.virtual, savedText: doc.text };
     state.dirty = false;
     state.loading = false;
     state.conflict = false;
     state.lastSaveError = '';
     reportDirty();
-    setEditing(false, { silent: true, keepRendered: true });   // 文档已换，无需再渲染一次
     if (opts.push !== false) {
       history.pushState(null, '', docHash(doc.path, opts.anchor ? encodeURIComponent(opts.anchor) : ''));
     }
+    document.body.classList.remove('composing');
     renderDoc(parsed);
     $('#read-area').scrollTop = state.positions[doc.path] || 0;
     if (opts.anchor) scrollToAnchor(opts.anchor);
@@ -1099,7 +1117,7 @@
     if (!doc.virtual && opts.discardDraft) {
       try { localStorage.removeItem(draftKey(doc.path)); } catch { /* 存储不可用 */ }
     }
-    if (!doc.virtual && !opts.discardDraft) {
+    if (!ANDROID && !doc.virtual && !opts.discardDraft) {
       try {
         const draft = JSON.parse(localStorage.getItem(draftKey(doc.path)) || 'null');
         if (draft && typeof draft.text === 'string' && draft.text !== state.doc.text) {
@@ -1138,13 +1156,8 @@
     state.lastSaveError = '';
     reportDirty();
     state.index = { ready: true, files: Array.from(files.keys()).filter(isDocument).sort() };
-    $('#content').innerHTML = '';
-    $('#welcome').classList.remove('hidden');
-    document.body.classList.add('no-document');
-    history.replaceState(null, '', location.pathname);
-    updateCrumb();
+    await showComposer({ push: false, focus: false });
     updateWorkspaceUI();
-    buildOutline([]);
     $('#tree-filter').value = '';
     await loadRoot(true);
     await refreshIndex();
@@ -1160,9 +1173,7 @@
     const doc = state.doc;
     if (!doc) return;
     const content = $('#content');
-    const welcome = $('#welcome');
-    $('#editor').value = doc.text;
-    if (welcome) welcome.classList.add('hidden');
+    if ($('#editor').value !== doc.text) $('#editor').value = doc.text;
     document.body.classList.remove('no-document');
 
     const { html: clean, meta } = parsed || parseDocument(doc.text);
@@ -1171,7 +1182,8 @@
     content.insertAdjacentHTML('beforeend', `<div class="doc-meta"></div>`);
     content.insertAdjacentHTML('beforeend', clean);
 
-    buildMeta(meta);
+    if (doc.text.trim()) buildMeta(meta);
+    else $('.doc-meta', content)?.remove();
     postProcess();
     updateCrumb();
     $('#read-area').scrollTop = 0;
@@ -1214,12 +1226,37 @@
 
   function updateCrumb() {
     const doc = state.doc;
+    const composing = isComposing();
     const crumb = $('#crumb');
     const nameEl = $('#crumb-name');
-    nameEl.textContent = doc?.name || 'mdread';
-    crumb.title = doc?.path || '';
-    document.title = doc ? `${doc.name} · mdread` : 'mdread';
-    syncNativeTitle(doc?.name || '');
+    const name = composing ? composerFilename().replace(/\.md$/i, '') : doc?.name || 'mdread';
+    if (composing) doc.name = composerFilename();
+    nameEl.textContent = name;
+    nameEl.disabled = !composing || state.composer.saving;
+    crumb.title = composing ? '点击修改文件名' : doc?.path || '';
+    document.title = doc ? `${name} · mdread` : 'mdread';
+    syncNativeTitle(doc ? name : '');
+  }
+
+  function beginRename() {
+    if (!isComposing() || state.composer.saving) return;
+    const field = $('#crumb-rename');
+    field.value = $('#crumb-name').textContent;
+    $('#crumb-name').classList.add('hidden');
+    field.classList.remove('hidden');
+    focusControl(field);
+    field.select();
+  }
+
+  function finishRename(cancel = false) {
+    const field = $('#crumb-rename');
+    if (field.classList.contains('hidden')) return;
+    field.classList.add('hidden');
+    $('#crumb-name').classList.remove('hidden');
+    if (!cancel && isComposing()) {
+      state.composer.title = field.value.trim() ? sanitizeDocName(field.value) : '';
+      markComposerChanged();
+    }
   }
 
   function workspaceKey() { return `${state.cfg?.root || ''}\u0000${state.cfg?.singleFile || ''}`; }
@@ -1235,22 +1272,7 @@
   /* ------------------------------------------------------------------ */
   /* DOM 后处理                                                          */
   /* ------------------------------------------------------------------ */
-  function postProcess() {
-    const root = $('#content');
-
-    // 1. 标题：加 id、锚点，并收集大纲
-    const headings = assignHeadingIds(root);
-    for (const { heading, text } of headings) {
-      const a = document.createElement('a');
-      a.className = 'anchor plain';
-      a.href = `#${encodeURIComponent(heading.id)}`;
-      a.textContent = '#';
-      a.title = '此小节的链接';
-      a.setAttribute('aria-label', `链接到小节：${text}`);
-      heading.prepend(a);
-    }
-
-    // 2. GitHub 提示框
+  function decorateAlerts(root) {
     $$('blockquote', root).forEach((bq) => {
       const first = bq.firstElementChild;
       if (!first || first.tagName !== 'P') return;
@@ -1273,6 +1295,25 @@
       title.innerHTML = `${ICONS[iconKey[kind]] || ''}<span>${zh[kind]}</span>`;
       bq.prepend(title);
     });
+  }
+
+  function postProcess() {
+    const root = $('#content');
+
+    // 1. 标题：加 id、锚点，并收集大纲
+    const headings = assignHeadingIds(root);
+    for (const { heading, text } of headings) {
+      const a = document.createElement('a');
+      a.className = 'anchor plain';
+      a.href = `#${encodeURIComponent(heading.id)}`;
+      a.textContent = '#';
+      a.title = '此小节的链接';
+      a.setAttribute('aria-label', `链接到小节：${text}`);
+      heading.prepend(a);
+    }
+
+    // 2. GitHub 提示框
+    decorateAlerts(root);
 
     // 3. 任务列表（勾选后自动保存 Markdown 源码）
     taskOffsets = state.doc ? taskLineOffsets(state.doc.text) : null;
@@ -1282,7 +1323,7 @@
       li.classList.add('plain');
       const ul = li.closest('ul');
       if (ul) ul.classList.add('tasks');
-      cb.disabled = false;
+      cb.disabled = readOnlyDocument();
       const wrap = document.createElement('span');
       wrap.className = 'task-text';
       while (cb.nextSibling) wrap.appendChild(cb.nextSibling);
@@ -1290,6 +1331,7 @@
       li.classList.toggle('done', cb.checked);
       const idx = taskIndex++;
       cb.addEventListener('change', () => {
+        if (readOnlyDocument()) return;
         li.classList.toggle('done', cb.checked);
         // 定位数与实际渲染出的复选框数不一致时不写回源码，避免改错行
         const reliable = taskOffsets && taskOffsets.length === $$('li > input[type="checkbox"]', root).length;
@@ -1420,7 +1462,7 @@
   // 把页面上的勾选写回 Markdown 源码（按源码偏移精确定位）
   let taskOffsets = null;
   function toggleTaskInSource(index, checked) {
-    if (!state.doc) return false;
+    if (!state.doc || readOnlyDocument()) return false;
     if (!taskOffsets) return false;
     const at = taskOffsets[index];
     if (at === undefined) return false;
@@ -1942,7 +1984,7 @@
   }
 
   function rememberPosition() {
-    if (!state.doc || state.editing) return;
+    if (!state.doc || state.editing || isComposing()) return;
     state.positions[state.doc.path] = $('#read-area').scrollTop;
     clearTimeout(rememberPosition.timer);
     rememberPosition.timer = setTimeout(() => {
@@ -2063,33 +2105,403 @@
   function pushRecent(path) {
     state.recent = [path, ...state.recent.filter((p) => p !== path)].slice(0, 10);
     try { localStorage.setItem(`${LSK.recent}:${workspaceKey()}`, JSON.stringify(state.recent)); } catch { /* 存储被禁用 */ }
-    renderRecent();
   }
 
-  function renderRecent() {
-    const files = allFiles();
-    const list = state.recent.filter((p) => files.includes(p)).slice(0, 6);
-    $('#recent-wrap').classList.toggle('hidden', list.length === 0);
-    const recent = $('#recent-list');
-    if (recent.children.length === list.length &&
-        list.every((path, index) => recent.children[index].firstElementChild.dataset.path === path)) return;
-    recent.innerHTML = list.map((p) => {
-      const name = p.split('/').pop();
-      const dir = dirname(p);
-      return `<li><button data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">
-        <span class="recent-icon">${ICONS.file}</span>
-        <span class="recent-text"><strong>${escapeHtml(name)}</strong>${dir ? `<span>${escapeHtml(dir)}</span>` : ''}</span>
-        <span class="recent-arrow" aria-hidden="true">→</span>
-      </button></li>`;
-    }).join('');
-    $$('#recent-list button').forEach((b) => b.addEventListener('click', () => openDoc(b.dataset.path)));
+  /* ------------------------------------------------------------------ */
+  /* 新建文档                                                            */
+  /* ------------------------------------------------------------------ */
+  function isComposing() { return !!state.doc?.unsaved; }
+
+  function composerHasContent() {
+    return !!(state.composer.title.trim() || state.composer.text.trim());
   }
+
+  function composerIsDirty() {
+    return isComposing() && composerHasContent() && !state.composer.saved;
+  }
+
+  function saveComposerDraftNow() {
+    try {
+      if (!composerHasContent() || state.composer.saved) {
+        localStorage.removeItem(COMPOSER_DRAFT_KEY);
+        return true;
+      }
+      localStorage.setItem(COMPOSER_DRAFT_KEY, JSON.stringify({
+        version: 2,
+        title: state.composer.title,
+        text: state.composer.text,
+        savedAt: Date.now(),
+      }));
+      return true;
+    } catch { return false; }
+  }
+
+  function restoreComposerDraft() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(COMPOSER_DRAFT_KEY) || 'null');
+      if (!saved || typeof saved.text !== 'string') return false;
+      let text = saved.text;
+      const title = typeof saved.title === 'string' ? saved.title : '';
+      // 1.7.2 stored the H1 outside the body. Restore that legacy draft's
+      // previous save representation once; v2 drafts always store raw Markdown.
+      if (saved.version !== 2 && title.trim()) {
+        text = `# ${title.trim()}${text ? '\n\n' + text : '\n'}`;
+      }
+      if (!title.trim() && !text.trim()) return false;
+      state.composer.title = title;
+      state.composer.text = text;
+      state.composer.restored = true;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function clearComposerDraft() {
+    try { localStorage.removeItem(COMPOSER_DRAFT_KEY); } catch { /* 存储不可用 */ }
+  }
+
+  function syncComposerFields() {
+    if (isComposing() && $('#editor').value !== state.composer.text) $('#editor').value = state.composer.text;
+  }
+
+  function canCreateDocuments() {
+    const cfg = state.cfg;
+    if (ANDROID || !cfg || cfg.empty || cfg.singleFile || state.virtualFiles) return false;
+    // Older servers only have /api/save. Assume a folder workspace is writable,
+    // and let createComposerInWorkspace fall back to its versioned save call.
+    return typeof cfg.canCreate === 'boolean' ? cfg.canCreate : !!cfg.root;
+  }
+
+  function updateComposerUI() {
+    const saving = isComposing() && state.composer.saving;
+    $('#btn-save').disabled = !state.doc || readOnlyDocument() || saving || (isComposing() && !composerHasContent());
+    $('#btn-editor-download').classList.toggle('hidden', !state.doc || !state.editing || !!state.doc.virtual || isComposing());
+    $('#editor').readOnly = saving || readOnlyDocument();
+    $('#btn-new').disabled = saving;
+    $('#btn-new-side').disabled = saving;
+    $('#btn-open').disabled = saving;
+    $('#btn-open-side').disabled = saving;
+    $('#btn-edit').disabled = !state.doc || readOnlyDocument() || saving;
+    $('#crumb-name').disabled = !isComposing() || saving;
+  }
+
+  function sanitizeDocName(raw) {
+    let name = String(raw || '')
+      .replace(/\.(md|markdown|mdown|mkd|mkdn|mdx|txt|text|rst|org)$/i, '')
+      .replace(/[\/\\:*?"<>|\u0000-\u001f]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    name = name.replace(/^[.\s]+|[.\s]+$/g, '');
+    if ([...name].length > 80) name = [...name].slice(0, 80).join('').trim();
+    return name || '未命名文档';
+  }
+
+  function headingFromMarkdown(text) {
+    const body = splitFrontMatter(String(text || '').replace(/\r\n?/g, '\n')).body;
+    // The same Markdown parser as the reader distinguishes headings from
+    // fenced and indented code, quotes and front matter.
+    if (window.marked?.lexer) {
+      const token = window.marked.lexer(body).find(t => t.type === 'heading' && t.depth === 1);
+      if (!token) return '';
+      return String(token.text || '').replace(/!?(?:\[([^\]]*)\]\([^)]*\))/g, '$1')
+        .replace(/[*_`~]/g, '').trim();
+    }
+    let fence = null;
+    for (const line of body.split('\n')) {
+      const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+      if (marker) {
+        if (!fence) fence = marker[1];
+        else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && /^ {0,3}[`~]+\s*$/.test(line)) fence = null;
+        continue;
+      }
+      if (!fence) {
+        const m = /^ {0,3}#[ \t]+(.+?)(?:[ \t]+#+)?\s*$/.exec(line);
+        if (m) return m[1].replace(/[*_`~]/g, '').trim();
+      }
+    }
+    return '';
+  }
+
+  function composerFilename() {
+    const source = state.composer.title.trim() || headingFromMarkdown(state.composer.text) || '未命名文档';
+    return `${sanitizeDocName(source)}.md`;
+  }
+
+  function composerMarkdown() { return state.composer.text; }
+
+  function markComposerChanged() {
+    state.composer.saved = false;
+    state.composer.error = '';
+    if (isComposing()) {
+      state.doc.text = state.composer.text;
+      updateCrumb();
+    }
+    updateComposerUI();
+    // Persist immediately, including the very last keystroke before close.
+    const backedUp = saveComposerDraftNow();
+    if (!backedUp && !markComposerChanged.warned) {
+      markComposerChanged.warned = true; toast('无法备份草稿，请先保存文件再关闭', 4000);
+    }
+    editorSaveStatus(backedUp ? '新文档尚未保存到文件' : '草稿备份失败，请先保存文件');
+    reportDirty();
+  }
+
+  async function showComposer({ push = true, focus = true } = {}) {
+    if (state.savePromise) await state.savePromise;
+    if (isComposing()) {
+      state.doc.virtual = !!state.virtualFiles;
+      if (focus && !state.editing) setEditing(true);
+      if (focus) focusControl($('#editor'));
+      return true;
+    }
+    rememberPosition();
+    ++state.loadSeq;
+    clearTimeout(state.autoSaveTimer);
+    setEditing(false, { silent: true, keepRendered: true });
+    if (!$('#find-bar').classList.contains('hidden')) closeDocFind();
+    state.doc = { unsaved: true, path: '', dir: '', name: composerFilename(), text: state.composer.text,
+      savedText: '', virtual: !!state.virtualFiles };
+    state.loading = false;
+    state.dirty = false;
+    state.lastSaveError = '';
+    state.conflict = false;
+    state.outlineDrawer = false;
+    $$('#tree .node.active, #tree-results .node.active').forEach(el => el.classList.remove('active'));
+    document.body.classList.add('composing');
+    renderDoc();
+    setEditing(true, { focus: ANDROID ? focus : true });
+    syncComposerFields();
+    updateComposerUI();
+    updateCrumb();
+    updatePaneButtons();
+    reportDirty();
+    if (push) history.pushState(null, '', location.pathname);
+    if (focus) focusControl($('#editor'));
+    return true;
+  }
+
+  async function newDocument() {
+    if (isComposing()) {
+      if (state.composer.saving) return false;
+      if (ANDROID) closeNavigationDrawer();
+      if (composerIsDirty()) {
+        toast('请先保存当前新文档，再新建另一份文档');
+        return false;
+      }
+      if (state.composer.saved) {
+        state.composer = { title: '', text: '', saving: false, saved: false, restored: false, error: '' };
+        state.doc.text = ''; state.doc.name = '未命名文档.md';
+        state.doc.editorSelection = [0, 0, 0];
+        renderDoc();
+        updateComposerUI();
+      }
+      if (!state.editing) setEditing(true);
+      focusControl($('#editor'));
+      return true;
+    }
+    if ((state.dirty || state.savePromise) && !(await saveDoc({ silent: true }))) return false;
+    return showComposer({ focus: true });
+  }
+
+  function toggleReadingMode() {
+    if (!state.doc || state.composer.saving) return false;
+    return setEditing(!state.editing);
+  }
+
+  let lastToggleAt = 0;
+  function requestToggleReadingMode() {
+    const now = Date.now();
+    if (now - lastToggleAt < 220) return false;
+    lastToggleAt = now;
+    return toggleReadingMode();
+  }
+
+  function composerNumberedName(base, attempt) {
+    const stem = base.replace(/\.md$/i, '');
+    return attempt <= 1 ? `${stem}.md` : `${stem} ${attempt}.md`;
+  }
+
+  async function createComposerInWorkspace(base, text) {
+    let saved = null;
+    let lastError = null;
+    const wasEditing = state.editing;
+    const selection = wasEditing ? [$('#editor').selectionStart, $('#editor').selectionEnd, $('#editor').scrollTop] : state.doc?.editorSelection;
+    // 1.7.0 added /api/create. An old server serializes an unknown POST route
+    // without draining the body, which poisons the keep-alive connection, so
+    // pick the endpoint up front instead of probing it.
+    const modernCreate = typeof state.cfg?.canCreate === 'boolean';
+    for (let attempt = 1; attempt <= 30 && !saved; attempt++) {
+      try {
+        const path = composerNumberedName(base, attempt);
+        if (modernCreate) {
+          saved = await api('/api/create', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Mdread': '1' },
+            body: JSON.stringify({ path, text }),
+          });
+        } else {
+          // Cached 1.7 pages may talk to a 1.6 server; its versioned save can
+          // create a missing file when the base revision is "missing".
+          const result = await api('/api/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Mdread': '1' },
+            body: JSON.stringify({ path, text, baseRevision: 'missing' }),
+          });
+          saved = { ...result, path, name: path.split('/').pop(), text };
+        }
+      } catch (err) {
+        if (err.status !== 409) throw err;
+        lastError = err;
+      }
+    }
+    if (!saved) throw lastError || new Error('无法找到可用的文件名');
+    await refreshIndex();
+    if (!state.index.files.includes(saved.path)) {
+      state.index.files = [...state.index.files, saved.path].sort((a, b) => a.localeCompare(b));
+    }
+    await loadRoot();
+    const opened = await openDoc(saved.path, { force: true });
+    state.composer.saving = false;
+    if (opened) {
+      clearComposerDraft();
+      state.composer = { title: '', text: '', preview: false, saving: false, saved: false, restored: false, error: '' };
+      if (wasEditing) { state.doc.editorSelection = selection; setEditing(true); }
+      reportDirty();
+      toast(saved.name === base ? `已创建 ${saved.name}` : `同名文件已存在，已创建 ${saved.name}`, 2600);
+      return true;
+    }
+    state.composer.saved = true;
+    updateComposerUI();
+    toast(`已创建 ${saved.name}，请从文件列表打开`, 3600);
+    return false;
+  }
+
+  function downloadText(text, name) {
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+
+  async function saveComposerInBrowser(name, text) {
+    if (typeof window.showSaveFilePicker === 'function') {
+      let handle = null;
+      try {
+        handle = await window.showSaveFilePicker({
+          suggestedName: name,
+          types: [{ description: 'Markdown', accept: { 'text/markdown': ['.md', '.markdown'] } }],
+        });
+      } catch (err) {
+        if (err?.name === 'AbortError') {
+          state.composer.saving = false;
+          updateComposerUI();
+          return false;
+        }
+        handle = null;
+      }
+      if (handle) {
+        try {
+          const writable = await handle.createWritable();
+          await writable.write(text);
+          await writable.close();
+          state.composer.saving = false;
+          state.composer.saved = true;
+          clearComposerDraft();
+          updateComposerUI();
+          toast('已保存到所选位置');
+          reportDirty();
+          return true;
+        } catch (err) {
+          state.composer.saving = false;
+          updateComposerUI();
+          toast(`保存失败：${err.message || err}`, 4000);
+          return false;
+        }
+      }
+    }
+    downloadText(text, name);
+    state.composer.saving = false;
+    state.composer.saved = true;
+    clearComposerDraft();
+    updateComposerUI();
+    toast('已下载 Markdown 文件');
+    reportDirty();
+    return true;
+  }
+
+  async function saveComposer() {
+    const composer = state.composer;
+    if (composer.saving) return false;
+    finishRename();
+    if (!composerHasContent()) {
+      toast('写点什么或填个标题再保存');
+      if (!state.editing) setEditing(true);
+      focusControl($('#editor'));
+      return false;
+    }
+    saveComposerDraftNow();
+    const text = composerMarkdown();
+    const base = composerFilename();
+    composer.error = '';
+    composer.saving = true;
+    updateComposerUI();
+    try {
+      if (ANDROID) {
+        if (!window.MdreadAndroid?.createDocument) throw new Error('系统保存功能不可用，请更新应用');
+        window.MdreadAndroid.createDocument(base, text);
+        return true;
+      }
+      const nativeSave = window.webkit?.messageHandlers?.mdreadSaveNew;
+      if (NATIVE && nativeSave) {
+        const editor = $('#editor');
+        nativeSave.postMessage({ name: base, text, directory: state.cfg?.root || '',
+          editing: state.editing, selection: [editor.selectionStart, editor.selectionEnd, editor.scrollTop] });
+        return true;
+      }
+      if (canCreateDocuments()) return await createComposerInWorkspace(base, text);
+      if (nativeSave) {
+        nativeSave.postMessage({ name: base, text, directory: state.cfg?.root || '', editing: state.editing });
+        return true;
+      }
+      return await saveComposerInBrowser(base, text);
+    } catch (err) {
+      composer.saving = false;
+      composer.error = err.message || String(err);
+      updateComposerUI();
+      toast(`保存失败：${composer.error}`, 4000);
+      return false;
+    }
+  }
+
+  window.mdreadNewFileResult = (result) => {
+    const composer = state.composer;
+    composer.saving = false;
+    if (result?.saved) {
+      composer.saved = true;
+      clearComposerDraft();
+      updateComposerUI();
+      reportDirty();
+      if (ANDROID) toast('已保存到所选位置');
+      return;
+    }
+    if (result?.canceled) {
+      updateComposerUI();
+      if (state.editing) requestAnimationFrame(() => focusControl($('#editor')));
+      return;
+    }
+    composer.error = result?.error || '保存失败';
+    updateComposerUI();
+    toast(`保存失败：${composer.error}`, 4000);
+  };
 
   /* ------------------------------------------------------------------ */
   /* 编辑 / 保存                                                         */
   /* ------------------------------------------------------------------ */
   function reportDirty() {
-    window.webkit?.messageHandlers?.mdreadDirty?.postMessage(!!state.dirty);
+    window.webkit?.messageHandlers?.mdreadDirty?.postMessage(!!state.dirty || composerIsDirty());
     $('#save-error').classList.toggle('hidden', !state.lastSaveError);
     $('#save-error-message').textContent = state.lastSaveError;
     $('#btn-retry-save').disabled = state.conflict;
@@ -2098,12 +2510,13 @@
       const button = $(id);
       if (button) button.disabled = !state.doc;
     }
+    updateComposerUI();
   }
 
   function draftKey(path) { return `mdread:draft:${workspaceKey()}:${path}`; }
 
   function preserveDraft() {
-    if (!state.doc || state.doc.virtual) return;
+    if (!state.doc || state.doc.virtual || isComposing() || readOnlyDocument()) return;
     try {
       if (state.dirty) localStorage.setItem(draftKey(state.doc.path), JSON.stringify({ text: state.doc.text, revision: state.doc.revision }));
       else localStorage.removeItem(draftKey(state.doc.path));
@@ -2122,7 +2535,8 @@
   }
 
   function markDocumentChanged() {
-    if (!state.doc) return;
+    if (!state.doc || readOnlyDocument()) return;
+    if (isComposing()) { state.composer.text = state.doc.text; markComposerChanged(); return; }
     state.dirty = state.doc.text !== state.doc.savedText;
     if (!state.conflict) state.lastSaveError = '';
     reportDirty();
@@ -2132,10 +2546,14 @@
   }
 
   function setEditing(on, opts = {}) {
-    if (on && !state.doc) return false;
+    if (on && (!state.doc || readOnlyDocument())) return false;
     const was = state.editing;
     if (on === was) return true;
     if (on) closeNavigationDrawer();
+    if (!on && was && state.doc) {
+      const editor = $('#editor');
+      state.doc.editorSelection = [editor.selectionStart, editor.selectionEnd, editor.scrollTop];
+    }
     if (!on && was && state.dirty && !opts.silent) void saveDoc({ silent: true });
 
     state.editing = on;
@@ -2145,21 +2563,22 @@
     const editButton = $('#btn-edit');
     editButton.classList.toggle('on', on);
     editButton.setAttribute('aria-pressed', String(on));
-    editButton.title = on ? '返回阅读 (Esc)' : '编辑源码 (e)';
+    editButton.innerHTML = on ? ICONS.eye : ICONS.pencil;
+    editButton.title = on ? '阅读 (⌘R)' : '编辑源码 (⌘R)';
     editButton.setAttribute('aria-label', on ? '返回阅读' : '编辑源码');
     if (on) {
       state.readingScrollTop = $('#read-area').scrollTop;
       closeDisplay();
       if (!$('#find-bar').classList.contains('hidden')) closeDocFind();
       const editor = $('#editor');
-      editor.value = state.doc ? state.doc.text : '';
-      $('#btn-save').textContent = state.doc?.virtual ? '下载副本' : '保存';
-      $('#btn-editor-download').hidden = !!state.doc?.virtual;
-      editorSaveStatus(state.doc?.virtual ? '浏览器副本' :
+      if (editor.value !== state.doc.text) editor.value = state.doc.text;
+      $('#btn-save').title = state.doc?.virtual && !isComposing() ? '下载副本 (⌘S)' : '保存 (⌘S)';
+      editorSaveStatus(isComposing() ? (composerHasContent() ? '新文档尚未保存到文件' : '新建文档') : state.doc?.virtual ? '浏览器副本' :
         state.conflict ? '原文件已变更；请下载草稿或重新载入' : state.dirty ? '等待自动保存…' : '所有更改已保存');
-      editor.focus();
-      editor.setSelectionRange(0, 0);
-      editor.scrollTop = 0;
+      if (opts.focus !== false) editor.focus();
+      const [start, end, top] = state.doc.editorSelection || [0, 0, 0];
+      editor.setSelectionRange(start, end);
+      editor.scrollTop = top;
       updateSpy();
     } else if (state.doc && was && !opts.keepRendered) {
       const top = state.readingScrollTop || 0;
@@ -2168,13 +2587,14 @@
       updateSpy();
     }
     state.outlineDrawer = false;
+    updateComposerUI();
     updatePaneButtons();
     return true;
   }
 
   async function saveDoc({ silent = false } = {}) {
     const doc = state.doc;
-    if (!doc) return true;
+    if (!doc || doc.unsaved || readOnlyDocument()) return true;
     clearTimeout(state.autoSaveTimer);
     if (state.savePromise) {
       await state.savePromise;
@@ -2233,6 +2653,8 @@
   }
 
   async function manualSaveDoc() {
+    if (readOnlyDocument()) return false;
+    if (isComposing()) return saveComposer();
     const doc = state.doc;
     if (!doc || !(await saveDoc({ silent: doc.virtual }))) return;
     if (!doc.virtual) return;
@@ -2243,27 +2665,17 @@
   function downloadDraft() {
     const doc = state.doc;
     if (!doc) return;
-    const blob = new Blob([doc.text], { type: 'text/plain;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = doc.name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    downloadText(doc.text, doc.name);
   }
 
   async function reloadCurrentDocument() {
-    if (!state.doc) return;
+    if (!state.doc || isComposing()) return;
     if (state.dirty && !confirm('重新载入会放弃当前草稿。请先下载需要保留的内容。继续吗？')) return;
     await openDoc(state.doc.path, { force: true, push: false, discardDraft: true });
   }
 
   async function showHome({ returnToLocal = false, push = true } = {}) {
     if ((state.dirty || state.savePromise) && !(await saveDoc({ silent: true }))) return false;
-    rememberPosition();
-    ++state.loadSeq;
-    clearTimeout(state.autoSaveTimer);
-    setEditing(false, { silent: true, keepRendered: true });
-    closeDocFind();
     if (returnToLocal) {
       ++state.workspaceSeq;
       try { sessionStorage.removeItem(VIRTUAL_SESSION_KEY); } catch { /* 存储不可用 */ }
@@ -2272,42 +2684,22 @@
       for (const url of state.blobUrls.values()) URL.revokeObjectURL(url);
       state.blobUrls.clear();
     }
-    state.doc = null;
-    state.loading = false;
-    state.dirty = false;
-    state.lastSaveError = '';
-    state.conflict = false;
-    state.editing = false;
-    $('#content').innerHTML = '';
-    state.outlineDrawer = false;
-    buildOutline([]);
-    $('#btn-to-top').classList.add('hidden');
-    $('#welcome').classList.remove('hidden');
-    $('#editor-wrap').classList.add('hidden');
-    $('#tree-filter').value = '';
-    $$('#tree .node.active, #tree-results .node.active').forEach((el) => el.classList.remove('active'));
-    $('#btn-edit').classList.remove('on');
-    $('#btn-edit').setAttribute('aria-pressed', 'false');
-    document.body.classList.add('no-document');
-    document.body.classList.remove('editing');
-    updateCrumb();
-    if (push) history.pushState(null, '', location.pathname);
+    await showComposer({ push, focus: false });
     await loadRoot(returnToLocal);
     await refreshIndex();
     showFileBrowser();
-    renderRecent();
-    reportDirty();
     return true;
   }
 
   window.mdreadReload = async () => { if (await saveDoc({ silent: true })) location.reload(); };
 
   async function flushForNativeAction(handlerName) {
+    const draftSafe = saveComposerDraftNow();
     let safe = false;
-    try { safe = await saveDoc({ silent: true }); }
+    try { safe = (!composerIsDirty() || draftSafe) && !state.composer.saving && await saveDoc({ silent: true }); }
     catch (error) { state.lastSaveError = error.message || String(error); }
     window.webkit?.messageHandlers?.[handlerName]?.postMessage({ safe: safe && !state.dirty,
-      reason: state.lastSaveError || '仍有未保存的修改' });
+      reason: state.lastSaveError || (!draftSafe ? '未能备份新文档，请先保存到文件。' : '仍有未保存的修改') });
   }
   window.mdreadPrepareClose = () => flushForNativeAction('mdreadClose');
   window.mdreadPrepareSwitch = () => flushForNativeAction('mdreadSwitch');
@@ -2316,8 +2708,12 @@
   window.mdreadToggleSidebar = () => toggleSidebar();
   window.mdreadToggleEdit = () => setEditing(!state.editing);
   window.mdreadOpenHome = () => showHome();
+  window.mdreadNewDocument = () => newDocument();
+  window.mdreadToggleReading = () => requestToggleReadingMode();
   window.mdreadExportPDF = () => exportPDF();
-  window.mdreadNativeFullscreen = (on) => document.body.classList.toggle('fullscreen', !!on);
+  window.mdreadNativeFullscreen = (on) => {
+    if (NATIVE) document.body.classList.toggle('fullscreen', !!on);
+  };
   window.mdreadMenu = (action) => {
     switch (action) {
       case 'settings': showOverlay($('#settings-overlay')); break;
@@ -2330,6 +2726,8 @@
       case 'save': manualSaveDoc(); break;
       case 'fit': toggleFitWidth(); break;
       case 'home': showHome(); break;
+      case 'new': newDocument(); break;
+      case 'toggle-mode': requestToggleReadingMode(); break;
       case 'reload': window.mdreadReload(); break;
       default: break;
     }
@@ -2340,7 +2738,7 @@
   /* ------------------------------------------------------------------ */
   async function watchTick() {
     const doc = state.doc;
-    if (state.watchBusy || !doc || doc.virtual || state.editing || state.dirty || state.savePromise || state.loading || !state.settings.autoReload) return;
+    if (state.watchBusy || !doc || doc.unsaved || doc.virtual || state.editing || state.dirty || state.savePromise || state.loading || !state.settings.autoReload) return;
     if (document.hidden) return;
     state.watchBusy = true;
     try {
@@ -2365,6 +2763,12 @@
   /* 事件绑定                                                            */
   /* ------------------------------------------------------------------ */
   function chooseWorkspace() {
+    if (state.composer.saving) return;
+    if (ANDROID && window.MdreadAndroid) {
+      if (!saveComposerDraftNow() && composerIsDirty()) { toast('请先保存新文档再打开其他文件'); return; }
+      window.MdreadAndroid.pick();
+      return;
+    }
     const nativeOpen = window.webkit?.messageHandlers?.mdreadOpen;
     if (nativeOpen) {
       nativeOpen.postMessage('any');
@@ -2619,6 +3023,7 @@
   }
 
   async function usePickedFiles(input) {
+    if (ANDROID) return;
     const files = new Map();
     for (const file of Array.from(input.files || [])) {
       files.set(file.name, file);
@@ -2659,6 +3064,7 @@
   }
 
   async function handleDrop(e) {
+    if (ANDROID) { chooseWorkspace(); return; }
     const transfer = e.dataTransfer;
     const items = Array.from(transfer?.items || []);
     const entries = items.map((item) => item.webkitGetAsEntry?.()).filter(Boolean);
@@ -2693,10 +3099,9 @@
     }, true);
     document.addEventListener('focusout', (event) => { delete event.target.dataset?.focusInput; });
 
-    $('#btn-home').addEventListener('click', () => showHome());
+    $('#btn-new').addEventListener('click', () => newDocument());
+    $('#btn-new-side').addEventListener('click', () => newDocument());
     $('#btn-return-workspace').addEventListener('click', () => showHome({ returnToLocal: true }));
-    $('#btn-preview').addEventListener('click', () => setEditing(false));
-    $('#btn-editor-download').addEventListener('click', downloadDraft);
     $('#btn-download-draft').addEventListener('click', downloadDraft);
     $('#btn-retry-save').addEventListener('click', () => saveDoc());
     $('#btn-reload-doc').addEventListener('click', reloadCurrentDocument);
@@ -2716,6 +3121,18 @@
     $('#btn-open-side').addEventListener('click', chooseWorkspace);
     $('#btn-open').addEventListener('click', chooseWorkspace);
     $('#file-picker').addEventListener('change', (e) => usePickedFiles(e.target));
+
+    $('#crumb-name').addEventListener('click', beginRename);
+    $('#crumb-rename').addEventListener('blur', () => finishRename());
+    $('#crumb-rename').addEventListener('keydown', e => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter' || e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        finishRename(e.key === 'Escape');
+        requestAnimationFrame(() => focusControl(state.editing ? $('#editor') : $('#crumb-name')));
+      }
+    });
 
     // 文件树
     let filterTimer = null;
@@ -2789,22 +3206,16 @@
     $('#btn-to-top').addEventListener('click', () => {
       $('#read-area').scrollTo({ top: 0, behavior: 'smooth' });
     });
-    $('#btn-clear-recent').addEventListener('click', () => {
-      state.recent = [];
-      try { localStorage.removeItem(`${LSK.recent}:${workspaceKey()}`); } catch { /* 存储不可用 */ }
-      renderRecent();
-      toast('已清除本工作区的最近阅读');
-    });
-
     // 编辑器
     $('#btn-save').addEventListener('click', manualSaveDoc);
+    $('#btn-editor-download').addEventListener('click', downloadDraft);
     $('#editor').addEventListener('input', (e) => {
-      if (!state.doc) return;
+      if (!state.doc || readOnlyDocument() || state.composer.saving) return;
       state.doc.text = e.target.value;
       markDocumentChanged();
     });
     $('#editor').addEventListener('keydown', (event) => {
-      if (event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (readOnlyDocument() || state.composer.saving || event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey) return;
       event.preventDefault();
       const editor = event.target;
       editor.setRangeText('  ', editor.selectionStart, editor.selectionEnd, 'end');
@@ -2878,11 +3289,13 @@
     window.addEventListener('beforeunload', (e) => {
       rememberPosition();
       preserveDraft();
+      saveComposerDraftNow();
       if (window.webkit?.messageHandlers?.mdreadClose) return;
-      if (state.dirty || state.savePromise) { e.preventDefault(); e.returnValue = ''; }
+      if (state.dirty || state.savePromise || composerIsDirty()) { e.preventDefault(); e.returnValue = ''; }
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && state.dirty) void saveDoc({ silent: true });
+      if (document.hidden) saveComposerDraftNow();
       if (!document.hidden) void refreshTreeTick();
     });
 
@@ -3113,9 +3526,26 @@
     if (e.altKey || (e.metaKey && e.ctrlKey)) return;
 
     if (mod && e.key === ',') { e.preventDefault(); showOverlay($('#settings-overlay')); return; }
+    if (mod && !e.shiftKey && e.key.toLowerCase() === 'r') {
+      e.preventDefault();
+      // WKWebView may consume the key before AppKit dispatches its menu.
+      // Both paths call the same deduplicated command, so neither drops nor doubles it.
+      if (!e.repeat) requestToggleReadingMode();
+      return;
+    }
+    if (mod && e.key.toLowerCase() === 'n') {
+      e.preventDefault();
+      newDocument();
+      return;
+    }
+    if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); chooseWorkspace(); return; }
     if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); openDocFind(); return; }
     if (mod && e.key.toLowerCase() === 'g') { e.preventDefault(); stepDocFind(e.shiftKey ? -1 : 1); return; }
-    if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); manualSaveDoc(); return; }
+    if (mod && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      manualSaveDoc();
+      return;
+    }
     if (e.metaKey && !e.ctrlKey && !e.altKey) {
       const plus = e.code === 'Equal' || e.key === '+' || e.key === '=';
       const minus = e.code === 'Minus' || e.key === '-' || e.key === '_';
@@ -3233,11 +3663,12 @@
   async function init() {
     document.body.classList.toggle('native-app', NATIVE);
     document.documentElement.classList.toggle('native-app', NATIVE);
+    window.mdreadNativeFullscreen(window.__mdreadNativeFullscreen === true);
     if (!NATIVE) {
       for (const id of ['#btn-open', '#btn-open-side']) {
         const button = $(id);
-        button.title = '打开文件';
-        button.setAttribute('aria-label', '打开文件');
+        button.title = '打开文件或文件夹';
+        button.setAttribute('aria-label', '打开文件或文件夹');
       }
     }
     loadSettings();
@@ -3261,11 +3692,12 @@
       const positions = JSON.parse(localStorage.getItem(`mdread:positions:${workspaceKey()}`) || '{}');
       state.positions = positions && typeof positions === 'object' ? positions : {};
     } catch { state.recent = []; state.positions = {}; }
+    restoreComposerDraft();
     reportDirty();
 
     let hadVirtualSession = false;
     try { hadVirtualSession = !!sessionStorage.getItem(VIRTUAL_SESSION_KEY); } catch { /* 浏览器禁用会话存储 */ }
-    try { await restoreVirtualWorkspace(); }
+    try { if (!ANDROID) await restoreVirtualWorkspace(); }
     catch (err) { console.warn('[mdread] 恢复临时文件失败：', err); }
     if (hadVirtualSession && !state.virtualFiles && state.cfg.empty) {
       history.replaceState(null, '', location.pathname);
@@ -3282,23 +3714,34 @@
       const rootDir = $('#tree > li[data-dir="1"]');
       if (rootDir) $('.node', rootDir).click();
     }
-    renderRecent();
     showFileBrowser();
 
     const { path: hashPath, anchor: hashAnchor, isDir: hashIsDir } = parseHash();
+    let openedHash = false;
     if (hashPath && state.cfg.empty && !state.virtualFiles) {
       history.replaceState(null, '', location.pathname);
       toast('这个临时文件无法恢复，请重新选择文件或文件夹', 4000);
     } else if (hashPath && hashIsDir) {
       await focusDirInTree(hashPath);
     } else if (hashPath) {
-      await openDoc(hashPath, { force: true, push: false });
-      scrollToAnchor(hashAnchor);
+      openedHash = await openDoc(hashPath, { force: true, push: false });
+      if (openedHash) scrollToAnchor(hashAnchor);
     } else if (allFiles().length === 1) {
       await openDoc(allFiles()[0], { force: true });
     } else {
       const last = state.recent.find((p) => allFiles().includes(p));
       if (last) await openDoc(last, { force: true });
+    }
+    if (openedHash && new URLSearchParams(location.search).get('edit') === '1') {
+      const params = new URLSearchParams(location.search);
+      state.doc.editorSelection = ['start', 'end', 'scroll'].map(k => Math.max(0, Number(params.get(k)) || 0));
+      history.replaceState(null, '', location.pathname + location.hash);
+      setEditing(true);
+    }
+    if (!state.doc) {
+      await showComposer({ push: false, focus: !ANDROID });
+      if (state.composer.restored) toast('已恢复上次未保存的新文档', 2600);
+      if (ANDROID && !state.composer.restored && state.cfg && !state.cfg.empty && !state.cfg.singleFile) setFilesOpen(true);
     }
 
     // 主题跟随系统时的首屏闪烁已由 CSS 变量切换避免

@@ -19,6 +19,11 @@ static BOOL checkWindow(TestReader *reader) {
         NSButton *button = [window standardWindowButton:kinds[index]];
         if (!button || !button.action || button.hidden) return NO;
         NSRect rect = [button convertRect:button.bounds toView:nil];
+        CGFloat centerFromTop = NSMaxY([reader.webView convertRect:reader.webView.bounds toView:nil]) - NSMidY(rect);
+        if (fabs(centerFromTop - 14.0) > 0.5) {
+            fprintf(stderr, "Native window button center is %.2fpt, expected 14pt\n", centerFromTop);
+            return NO;
+        }
         const CGFloat fractions[] = {0.1, 0.5, 0.9};
         for (NSUInteger row = 0; row < 3; row++) {
             for (NSUInteger column = 0; column < 3; column++) {
@@ -74,7 +79,7 @@ int main(void) {
                 passed = NO;
                 break;
             }
-            printf("%.0f × %.0f: 39 native button points and 5 web toolbar points passed\n",
+            printf("%.0f × %.0f: 14pt native center, 39 button points and 5 web toolbar points passed\n",
                    sizes[index].width, sizes[index].height);
         }
         [reader.window orderOut:nil];

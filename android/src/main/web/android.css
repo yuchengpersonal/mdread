@@ -5,6 +5,7 @@
 
 .android-reader #btn-edit,
 .android-reader .tool-divider,
+.android-reader #btn-editor-download,
 .android-reader #btn-help,
 .android-reader .popover-link kbd {
   display: none !important;
@@ -31,9 +32,22 @@
   min-height: 44px;
 }
 .android-reader .stepper button { width: 44px; }
-.android-reader .welcome-open.btn { min-height: 48px; }
+.android-reader #editor { font-size: 16px; }
+.android-reader body.composing #btn-edit { display: inline-grid !important; }
+.android-reader body.composing #btn-find,
+.android-reader body.composing #btn-export,
+.android-reader body.composing #btn-outline { display: none !important; }
+.android-reader body.composing #btn-new { display: none !important; }
+.android-reader #btn-new-side { margin: 0; }
+.android-reader .topbar-left { flex: 1 1 0; }
+.android-reader .doc-context { flex: 1 1 0; overflow: hidden; }
+.android-reader .doc-title { max-width: 100%; }
+.android-reader #crumb-rename { box-sizing: border-box; width: 100%; min-width: 0; font-size: 16px; outline-offset: -1px; }
+.android-reader body:not(.composing) #btn-save { display: none !important; }
 .android-reader .tree-tools .search-field { min-height: 44px; }
-.android-reader #btn-export[aria-busy="true"] { opacity: 0.55; }
+.android-reader #btn-export-side { display: none; min-height: 44px; }
+.android-reader #btn-export[aria-busy="true"],
+.android-reader #btn-export-side[aria-busy="true"] { opacity: 0.55; }
 .android-reader #btn-close-image {
   position: absolute;
   top: 8px;
@@ -75,7 +89,9 @@
   .android-reader { --topbar-h: 56px; }
   .android-reader .topbar { padding-inline: 6px; gap: 4px; }
   .android-reader .topbar-tools { gap: 2px; }
-  .android-reader #btn-home { display: none !important; }
+  .android-reader #btn-new { display: none !important; }
+  /* Give mobile rename a real text field, not a few characters between icons. */
+  .android-reader .topbar:has(#crumb-rename:not(.hidden)) .topbar-tools > :not(#btn-save) { display: none !important; }
   .android-reader .doc-context { padding-inline: 3px; }
   .android-reader .display-popover {
     width: min(390px, calc(100vw - 16px));
@@ -96,6 +112,17 @@
   .android-reader .diagram-tools .icon-btn { min-width: 44px; min-height: 44px; }
   .android-reader .diagram-zoom { gap: 0; }
   .android-reader .diagram-zoom output { min-width: 38px; }
+}
+
+@media (max-width: 300px) {
+  .android-reader body.composing .topbar #btn-open,
+  .android-reader .topbar #btn-export { display: none !important; }
+  .android-reader body:not(.composing) #btn-export-side { display: inline-flex; align-items: center; }
+}
+
+@media (max-width: 420px) {
+  /* Open remains one tap away in the file drawer, preserving filename width. */
+  .android-reader body:not(.composing) .topbar #btn-open { display: none !important; }
 }
 
 @media (max-width: 560px) {

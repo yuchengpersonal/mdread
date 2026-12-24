@@ -55,6 +55,7 @@ clang -arch arm64 -mmacosx-version-min=11.0 -fobjc-arc -O2 \
   -framework AppKit -framework CoreServices -framework Security -framework WebKit -framework PDFKit \
   "${BUILD_DIR}/mdread-native.m" "${BUILD_DIR}/mdread-install.m" -o "${MACOS}/mdread"
 cp "${ROOT_DIR}/mdread.py" "${RESOURCES}/mdread-root/mdread.py"
+cp "${ROOT_DIR}/LICENSE" "${ROOT_DIR}/THIRD_PARTY_NOTICES.md" "${RESOURCES}/mdread-root/"
 cp -R "${ROOT_DIR}/view" "${RESOURCES}/mdread-root/view"
 cp "${BUILD_DIR}/mdread.icns" "${RESOURCES}/mdread.icns"
 

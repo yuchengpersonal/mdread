@@ -598,15 +598,27 @@ body.no-document #content { display: none; }
   border-bottom: 1px solid var(--border);
   user-select: none;
 }
-/* Center the web controls in the standard macOS title-bar row. */
-body.native-app:not(.fullscreen) { --topbar-h: 36px; }
+/* AppKit's unchanged traffic lights have a 14pt vertical center.
+   28pt of content + the 1pt separator gives both native and web controls
+   the same axis, without asymmetric padding or moving the native hit areas. */
+/* Full screen uses the same compact height and control geometry. Only the
+   left traffic-light reservation changes with the native window state. */
+body.native-app { --topbar-h: 29px; }
 body.native-app:not(.fullscreen) .topbar {
-  padding-left: 76px;
-  padding-bottom: 7px;
+  padding: 0 14px 0 76px;
 }
-body.native-app:not(.fullscreen) .topbar .icon-btn {
-  height: 28px;
+body.native-app .topbar .icon-btn {
+  height: 24px;
+  border-radius: 6px;
   outline-offset: -2px;
+}
+body.native-app .topbar #crumb-name {
+  padding-block: 2px;
+  outline-offset: -2px;
+}
+body.native-app .topbar #crumb-rename {
+  padding-block: 1px;
+  outline-offset: -1px;
 }
 
 .topbar-left {
@@ -629,6 +641,13 @@ body.native-app:not(.fullscreen) .topbar .icon-btn {
   text-overflow: ellipsis;
 }
 body.no-document .document-tool { display: none; }
+#crumb-name { appearance: none; border: 0; background: transparent; padding: 4px 5px; max-width: 100%; font-family: inherit; text-align: left; border-radius: 5px; }
+#crumb-name:not(:disabled) { cursor: text; }
+#crumb-name:not(:disabled):hover { background: var(--hover); }
+#crumb-name:disabled { opacity: 1; }
+#crumb-rename { border: 1px solid var(--border-strong); border-radius: 5px; background: var(--surface); padding: 3px 4px; width: min(220px, 100%); font-family: inherit; }
+#crumb-rename:focus { outline: 1px solid var(--accent); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .topbar-tools { display: flex; align-items: center; gap: 1px; flex: 0 0 auto; }
 .tool-divider { width: 1px; height: 18px; background: var(--border); margin: 0 6px; flex: none; }
@@ -673,7 +692,7 @@ body.no-document .document-tool { display: none; }
   letter-spacing: -0.02em;
 }
 .topbar-menu { width: 34px; height: 34px; }
-#btn-home { margin-left: -6px; }
+#btn-new { margin-left: -4px; }
 .outline-trigger { margin-inline-start: 5px; }
 
 /* ==========================================================================
@@ -935,7 +954,7 @@ body.sidebar-hidden .sidebar { visibility: hidden; border-right-color: transpare
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.workspace svg, .node > svg, .welcome-open svg {
+.workspace svg, .node > svg {
   width: 15px;
   height: 15px;
   flex: none;
@@ -1254,94 +1273,6 @@ body.empty-workspace .side-foot { display: none; }
 .to-top svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ==========================================================================
-   欢迎页
-   ========================================================================== */
-.welcome {
-  max-width: 504px;
-  margin: clamp(56px, 14vh, 128px) auto 0;
-  padding: 0 24px 40px;
-}
-.welcome-intro { text-align: center; }
-.welcome-mark {
-  display: block;
-  width: 48px;
-  height: 48px;
-  margin: 0 auto 18px;
-  border-radius: 11px;
-  box-shadow: var(--shadow-sm);
-}
-.welcome h1 {
-  margin: 0;
-  color: var(--text-strong);
-  font-size: 28px;
-  line-height: 1.25;
-  font-weight: 680;
-  letter-spacing: -0.025em;
-}
-.welcome-hint {
-  margin: 10px 0 0;
-  font-size: 13px;
-  line-height: 1.65;
-  color: var(--muted);
-}
-.welcome-open { margin-top: 22px; min-width: 126px; }
-
-.recent { margin: 40px 0 0; }
-.recent-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 4px 9px;
-}
-.recent h2 {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 650;
-  color: var(--muted);
-}
-.recent ul {
-  list-style: none;
-  margin: 0;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-.recent li + li { border-top: 1px solid var(--border); }
-.recent li button {
-  appearance: none;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-  border-radius: var(--radius-sm);
-}
-.recent li button:hover { background: var(--hover); }
-.recent-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
-  background: var(--surface-2);
-  color: var(--muted);
-  display: grid;
-  place-items: center;
-  flex: none;
-}
-.recent-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.recent-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.recent-text strong { font-size: 13px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recent-text span { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recent-arrow { margin-left: auto; color: var(--muted); font-size: 15px; }
-.recent li button:hover .recent-arrow { color: var(--accent); }
-
-/* ==========================================================================
    源码编辑器
    ========================================================================== */
 .editor-wrap {
@@ -1386,6 +1317,7 @@ body.empty-workspace .side-foot { display: none; }
   overflow-wrap: break-word;
 }
 body.fit-width #editor { max-width: none; }
+#editor::placeholder { color: var(--faint); opacity: .72; }
 
 /* ==========================================================================
    按钮
@@ -1435,10 +1367,9 @@ body.fit-width #editor { max-width: none; }
   word-wrap: break-word;
   overflow-wrap: anywhere;
 }
+/* Fit mode uses the actual reading pane for every block, not a separate
+   character-count limit for prose. Fixed presets still use --measure. */
 body.fit-width .markdown-body { max-width: none; }
-body.fit-width #app .markdown-body > :is(h1, h2, h3, h4, h5, h6, p, ol, ul, blockquote, .doc-meta) {
-  max-inline-size: calc(var(--fs) * 44);
-}
 .markdown-body > :is(h1, h2, h3, h4, h5, h6) { text-wrap: pretty; }
 .markdown-body > *:first-child { margin-top: 0; }
 .markdown-body > .doc-meta + * { margin-top: 0; }
@@ -1807,6 +1738,15 @@ body.fit-width #app .markdown-body > :is(h1, h2, h3, h4, h5, h6, p, ol, ul, bloc
 .markdown-body .table-cell-medium { --table-cell-min: 7.5em; }
 .markdown-body .table-cell-wide { --table-cell-min: 12em; }
 .markdown-body .table-cell-media { --table-cell-min: 11em; max-inline-size: 16em; }
+/* The table already fills the reading pane. Let auto table layout distribute
+   that space to text; a fixed 24em inner cap would leave empty cell space.
+   Preserve compact media sizing, minimum column widths and local scrolling.
+   PDF/print keep their independent constrained page layout. */
+@media screen {
+  body.fit-width #app .markdown-body .table-cell:not(.table-cell-media) {
+    max-inline-size: none;
+  }
+}
 .markdown-body [align="center" i] > .table-cell { margin-inline: auto; }
 .markdown-body [align="right" i] > .table-cell { margin-left: auto; }
 .markdown-body .table-cell p { margin: 0 0 0.35em; }
@@ -2287,7 +2227,7 @@ body.panel-drawer-open .panel-backdrop {
   .icon-btn { width: 30px; height: 32px; }
   .icon-btn.small { width: 28px; height: 28px; }
   .outline-trigger { margin-inline-start: 2px; }
-  #btn-home { margin-left: -3px; }
+  #btn-new { margin-left: -3px; }
 
   .sidebar {
     position: fixed;
@@ -2299,8 +2239,6 @@ body.panel-drawer-open .panel-backdrop {
   .side-close { display: inline-grid; }
 
   .find-bar { padding: 0 10px; }
-  .welcome { margin-top: max(44px, 10vh); padding-inline: 18px; }
-  .welcome h1 { font-size: 25px; }
   .btn.large { height: 38px; padding: 0 12px; font-size: 12.5px; }
   .markdown-body { --page-gutter: 23px; padding-top: 32px; }
   .markdown-body .document-title { font-size: clamp(24px, 1.85em, 48px); }
@@ -2384,7 +2322,7 @@ body.panel-drawer-open .panel-backdrop {
   }
   html, body { height: auto !important; overflow: visible !important; background: #fff !important; color: #000 !important; }
   .topbar, .sidebar, .find-bar, .overlay, .toast, .drop-overlay,
-  .code-copy, .anchor, .welcome, .editor-wrap, .mermaid-expand, .outline-pane,
+  .code-copy, .anchor, .editor-wrap, .mermaid-expand, .outline-pane,
   .save-error, .panel-backdrop, .to-top { display: none !important; }
   #app, body.no-document #app {
     display: block !important;
@@ -2410,7 +2348,6 @@ body.panel-drawer-open .panel-backdrop {
     line-height: 1.65;
     color: #000;
   }
-  body.fit-width #app .markdown-body > * { max-inline-size: none; }
   .markdown-body a[href] { color: #000; border-bottom: 0; text-decoration: underline; }
   .markdown-body pre, .markdown-body .code-block { break-inside: avoid; border-color: #ccc; background: #f7f7f7; }
   .markdown-body h1, .markdown-body h2, .markdown-body h3 { break-after: avoid; }

@@ -10,6 +10,7 @@
   * 明暗/护眼主题、字号、行宽、字体切换（记忆在浏览器）
   * 文件被外部修改时自动热重载
   * 文档查找、自动保存编辑、PDF 预览与导出
+  * 无文档时直接进入新建页：标题即文件名，可套用模板并保存到当前文件夹
 
 用法：
     python3 mdread.py [路径] [--port 7321] [--host 127.0.0.1] [--no-open]
@@ -35,7 +36,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.6.13"
+VERSION = "1.7.6"
 
 # 可阅读的 Markdown 扩展名
 MD_EXTS = {".md", ".markdown", ".mkd", ".mkdn", ".mdown", ".mdx"}
@@ -475,6 +476,7 @@ class Handler(BaseHTTPRequestHandler):
                     "name": (STATE["single_file"].name if STATE.get("single_file") else root.name) if root is not None else "mdread",
                     "empty": root is None,
                     "singleFile": STATE["single_file"].name if STATE.get("single_file") else "",
+                    "canCreate": root is not None and STATE.get("single_file") is None and os.access(root, os.W_OK),
                     "exts": sorted(STATE["exts"]),
                     "indexReady": idx["ready"],
                     "indexCount": len(idx["files"]),
@@ -515,7 +517,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.host_allowed():
             return self.send_err(403, "host not allowed")
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path not in ("/api/save", "/api/rescan"):
+        if parsed.path not in ("/api/save", "/api/create", "/api/rescan"):
             return self.send_err(404, "not found")
 
         # 长度解析失败时无法定位请求体边界，必须断开连接，否则 keep-alive 会串包
@@ -566,6 +568,10 @@ class Handler(BaseHTTPRequestHandler):
         except UnicodeEncodeError:
             return self.send_err(400, "文本包含无效的 Unicode 字符")
 
+        if parsed.path == "/api/create":
+            with DOCUMENT_LOCK:
+                return self.create_document(rel, text)
+
         target = resolve_inside(STATE["root"], rel)
         if target is None or target.is_dir():
             return self.send_err(400, "bad path")
@@ -581,6 +587,75 @@ class Handler(BaseHTTPRequestHandler):
         # editors do not share this lock; recheck immediately before replacement.
         with DOCUMENT_LOCK:
             return self.save_document(target, rel, text, base_revision)
+
+    def create_document(self, rel: str, text: str) -> None:
+        """Create a brand-new document inside the selected workspace.
+
+        Never replaces an existing file, so a stale "new document" page can
+        not silently clobber a file that appeared while the user was typing.
+        """
+        root = STATE["root"]
+        if root is None:
+            return self.send_err(409, "尚未选择保存位置，请先打开一个文件夹")
+        if STATE.get("single_file") is not None:
+            return self.send_err(409, "当前只打开了一个文件，请先打开文件夹再新建文档")
+        if not doc_path_allowed(rel) or not is_readable(Path(rel)):
+            return self.send_err(415, "只能新建 Markdown / 纯文本文档")
+        target = resolve_inside(root, rel)
+        if target is None or target == root or target.is_dir():
+            return self.send_err(400, "bad path")
+
+        normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+        try:
+            encoded = normalized.encode("utf-8")
+        except UnicodeError:
+            return self.send_err(422, "文本包含无法保存的字符")
+        if len(encoded) > MAX_DOC_BYTES:
+            return self.send_err(413, "文档超过 16 MB，无法保存")
+
+        fd = -1
+        created = False
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            created = True
+            with os.fdopen(fd, "wb") as fh:
+                fd = -1
+                fh.write(encoded)
+                fh.flush()
+                os.fsync(fh.fileno())
+            st = target.stat()
+        except FileExistsError:
+            return self.send_err(409, "同名文件已存在")
+        except OSError as exc:
+            # Do not leave a half-written file behind if the write itself failed.
+            try:
+                if created and target.exists():
+                    target.unlink()
+            except OSError:
+                pass
+            return self.send_err(500, f"create failed: {exc}")
+        finally:
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+        log("created", rel)
+        return self.send_json(
+            {
+                "path": os.path.relpath(target, root).replace(os.sep, "/"),
+                "name": target.name,
+                "dir": os.path.dirname(os.path.relpath(target, root).replace(os.sep, "/")),
+                "text": text,
+                "encoding": "utf-8",
+                "mtime": st.st_mtime,
+                "size": st.st_size,
+                "revision": revision(encoded),
+                "root": str(root),
+            }
+        )
 
     def save_document(self, target: Path, rel: str, text: str, base_revision: str) -> None:
         tmp = None

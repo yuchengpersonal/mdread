@@ -14,10 +14,17 @@ function harness(options = {}) {
       classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c),
         toggle(c, on) { if (on) classes.add(c); else classes.delete(c); } },
       setAttribute() {}, focus() { dom.activeElement = this; }, blur() {}, scrollTop: 0, innerHTML: '',
+      selectionStart: 0, selectionEnd: 0,
+      setRangeText(text, start, end, mode) {
+        this.value = this.value.slice(0, start) + text + this.value.slice(end);
+        this.selectionStart = this.selectionEnd = start + text.length;
+      },
+      setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
       contains() { return false; }, querySelectorAll() { return []; } };
   }
   const storage = new Map(options.settings ? [['mdread:settings', JSON.stringify(options.settings)]] : []);
   const nativeThemeMessages = [];
+  const nativeSaveMessages = [];
   const media = {
     matches: !!options.systemDark,
     listeners: new Set(),
@@ -36,7 +43,11 @@ function harness(options = {}) {
   }, querySelectorAll: () => [], addEventListener() {} };
   let fetcher;
   const context = { document: dom, window: { innerWidth: options.width ?? 1200,
-    webkit: { messageHandlers: { mdreadTheme: { postMessage: value => nativeThemeMessages.push(value) } } } },
+    webkit: { messageHandlers: {
+      ...(options.native ? { mdreadOpen: { postMessage() {} } } : {}),
+      mdreadTheme: { postMessage: value => nativeThemeMessages.push(value) },
+      mdreadSaveNew: { postMessage: value => nativeSaveMessages.push(value) },
+    } } },
     console, URL, Blob,
     File: class extends Blob { constructor(parts, name, opts = {}) { super(parts, opts); this.name = name; this.lastModified = opts.lastModified || 0; } },
     localStorage: { getItem: k => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
@@ -46,15 +57,19 @@ function harness(options = {}) {
   const expose = `
     renderDoc = () => {}; setActiveInTree = async () => {}; pushRecent = () => {};
     rememberPosition = () => {}; saveVirtualWorkspace = async () => {};
+    refreshIndex = async () => {}; loadRoot = async () => {};
     globalThis.testApp = { state, openDoc, saveDoc, watchTick, markDocumentChanged, setEditing,
       loadSettings, saveSettings, applySettings, bindSystemTheme, taskLineOffsets, toggleTaskInSource,
       preprocess, onKey, handleThemeKey, updatePaneButtons, showFileBrowser, setTreeOpen,
       externalHref, localLinkPath, applyReadingWidth, adjustReadingStep, fitDiagram, setDiagramScale,
       setAppearance, setTheme, cycleTheme, preparePrint: window.mdreadPreparePrint,
+      showComposer, saveComposer, composerMarkdown, composerFilename, sanitizeDocName,
+      composerHasContent, saveComposerDraftNow, restoreComposerDraft, clearComposerDraft,
+      nativeMenu: window.mdreadMenu,
       prepareTasks(text) { taskOffsets = taskLineOffsets(text); } };
   `;
   vm.runInNewContext(`${boot}\n${source.replace("document.addEventListener('DOMContentLoaded', init);", expose)}`, context);
-  return { ...context.testApp, elements, storage, dom, element, media, nativeThemeMessages,
+  return { ...context.testApp, elements, storage, dom, element, media, nativeThemeMessages, nativeSaveMessages,
     get(selector) { return dom.querySelector(selector); }, request(fn) { fetcher = fn; } };
 }
 function response(data, status = 200) { return { ok: status < 400, status, json: async () => data }; }
@@ -466,4 +481,139 @@ test('the narrow outline replaces the files drawer and Escape restores the docum
   press('Escape');
   assert.equal(app.get('#pane-outline').inert, true);
   assert.equal(app.get('.main').inert, false);
+});
+
+test('new-document filenames come from the first heading', () => {
+  const app = harness();
+  app.state.composer.text = '# 日记/2026: 冬\n\n今天很冷。';
+  assert.equal(app.composerFilename(), '日记 2026 冬.md');
+  assert.equal(app.composerMarkdown(), '# 日记/2026: 冬\n\n今天很冷。');
+
+  app.state.composer.text = '## 只有二级标题\n\n正文';
+  assert.equal(app.composerFilename(), '未命名文档.md');
+
+  app.state.composer.text = '# 我的**标题**\n\n正文';
+  assert.equal(app.composerFilename(), '我的标题.md');
+  assert.equal(app.sanitizeDocName('...'), '未命名文档');
+});
+
+test('saving a new document creates it inside the workspace and opens it', async () => {
+  const app = harness();
+  app.state.cfg = { root: '/tmp/notes', rootLabel: 'notes', empty: false, singleFile: '', canCreate: true };
+  app.state.composer.title = '新笔记';
+  app.state.composer.text = '正文';
+  const creates = [];
+  app.request((url, opts) => {
+    if (url === '/api/create') {
+      creates.push(JSON.parse(opts.body));
+      return Promise.resolve(response({
+        path: '新笔记.md', name: '新笔记.md', dir: '', text: '正文',
+        revision: 'v1', mtime: 1, size: 12,
+      }));
+    }
+    if (url.startsWith('/api/doc')) {
+      return Promise.resolve(response({
+        path: '新笔记.md', name: '新笔记.md', dir: '', text: '正文',
+        revision: 'v1', mtime: 1, size: 12,
+      }));
+    }
+    throw new Error(`unexpected request ${url}`);
+  });
+  assert.equal(await app.saveComposer(), true);
+  assert.deepEqual(creates, [{ path: '新笔记.md', text: '正文' }]);
+  assert.equal(app.state.doc.path, '新笔记.md');
+  assert.equal(app.state.composer.text, '');
+});
+
+test('an existing filename gets a numbered suffix instead of being overwritten', async () => {
+  const app = harness();
+  app.state.cfg = { root: '/tmp/notes', empty: false, singleFile: '', canCreate: true };
+  app.state.composer.title = '笔记';
+  app.state.composer.text = '正文';
+  const paths = [];
+  app.request((url, opts) => {
+    if (url === '/api/create') {
+      const body = JSON.parse(opts.body);
+      paths.push(body.path);
+      if (paths.length === 1) return Promise.resolve(response({ error: '同名文件已存在' }, 409));
+      return Promise.resolve(response({ path: body.path, name: body.path, dir: '', text: body.text, revision: 'v1', mtime: 1, size: 10 }));
+    }
+    if (url.startsWith('/api/doc')) {
+      const name = decodeURIComponent(url.split('path=')[1]);
+      return Promise.resolve(response({ path: name, name, dir: '', text: '正文', revision: 'v1', mtime: 1, size: 10 }));
+    }
+    throw new Error(`unexpected request ${url}`);
+  });
+  assert.equal(await app.saveComposer(), true);
+  assert.deepEqual(paths, ['笔记.md', '笔记 2.md']);
+  assert.equal(app.state.doc.path, '笔记 2.md');
+});
+
+test('without a writable workspace saving asks the native shell for a location', async () => {
+  const app = harness();
+  app.state.cfg = { root: '', empty: true, singleFile: '', canCreate: false };
+  app.state.composer.title = '未命名';
+  app.state.composer.text = '草稿';
+  assert.equal(await app.saveComposer(), true);
+  assert.equal(app.nativeSaveMessages.length, 1);
+  assert.equal(app.nativeSaveMessages[0].name, '未命名.md');
+  assert.equal(app.nativeSaveMessages[0].text, '草稿');
+  assert.equal(app.nativeSaveMessages[0].directory, '');
+});
+
+test('an unfinished new document survives a reload in local storage', () => {
+  const app = harness();
+  app.state.composer.title = '半途';
+  app.state.composer.text = '写了一半';
+  app.saveComposerDraftNow();
+  app.state.composer.title = '';
+  app.state.composer.text = '';
+  assert.equal(app.restoreComposerDraft(), true);
+  assert.equal(app.state.composer.title, '半途');
+  assert.equal(app.state.composer.text, '写了一半');
+  app.clearComposerDraft();
+  assert.equal(app.restoreComposerDraft(), false);
+});
+
+test('an empty new document is not written as a stray file', async () => {
+  const app = harness();
+  app.state.cfg = { root: '/tmp/notes', empty: false, singleFile: '', canCreate: true };
+  let called = false;
+  app.request(() => { called = true; throw new Error('should not save'); });
+  assert.equal(await app.saveComposer(), false);
+  assert.equal(called, false);
+});
+
+test('a cached page can still create a document against an older local server', async () => {
+  const app = harness();
+  app.state.cfg = { root: '/tmp/notes', empty: false, singleFile: '' };
+  app.state.composer.title = '兼容旧服务';
+  app.state.composer.text = '正文';
+  const calls = [];
+  app.request((url, opts) => {
+    calls.push(url);
+    if (url === '/api/save') {
+      return Promise.resolve(response({ ok: true, revision: 'v1', mtime: 1, size: 10 }));
+    }
+    if (url.startsWith('/api/doc')) {
+      return Promise.resolve(response({
+        path: '兼容旧服务.md', name: '兼容旧服务.md', dir: '', text: '正文',
+        revision: 'v1', mtime: 1, size: 10,
+      }));
+    }
+    throw new Error(`unexpected request ${url}`);
+  });
+  assert.equal(await app.saveComposer(), true);
+  assert.deepEqual(calls, ['/api/save', '/api/doc?path=%E5%85%BC%E5%AE%B9%E6%97%A7%E6%9C%8D%E5%8A%A1.md']);
+  assert.equal(app.state.doc.path, '兼容旧服务.md');
+});
+
+test('native WKWebView keyboard and AppKit menu share one Command-R transition', () => {
+  const app = harness({ native: true });
+  app.state.doc = doc('note.md');
+  const key = { key: 'r', target: { tagName: 'TEXTAREA' }, metaKey: true, preventDefault() {} };
+  app.onKey(key);
+  assert.equal(app.state.editing, true, 'WebKit keyboard must work even when native menu does not fire');
+  app.nativeMenu('toggle-mode');
+  assert.equal(app.state.editing, true, 'a duplicate native menu delivery must not reverse the transition');
 });

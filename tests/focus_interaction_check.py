@@ -138,6 +138,47 @@ def check_touch_targets(browser, url):
         print(f'Android toolbar {width}×{height}: edge hits and stable press targets passed', flush=True)
 
 
+
+def check_native_toolbar_geometry(page):
+    # Native input area is 28pt high plus a 1pt separator. Check actual
+    # geometry for both controls and their glyphs, title and rename field,
+    # at the same sizes used by the AppKit hit-target test.
+    for width, height in ((760, 500), (1068, 840), (1320, 860)):
+        page.set_viewport_size({'width': width, 'height': height})
+        page.locator('#btn-new').click()
+        expect(page.locator('#editor')).to_be_visible()
+        expect(page.locator('#btn-edit')).to_have_attribute('aria-pressed', 'true')
+        expect(page.locator('.topbar')).to_have_css('height', '29px')
+        def geometry():
+            return page.evaluate("""() => {
+                const bar = document.querySelector('.topbar').getBoundingClientRect();
+                const center = bar.top + (bar.height - 1) / 2;
+                const selectors = '.topbar .icon-btn, .topbar .icon-btn svg, .topbar .tool-divider, #crumb-name, #crumb-rename';
+                return [...document.querySelectorAll(selectors)].filter(e => e.getClientRects().length).map(e => {
+                  const r = e.getBoundingClientRect();
+                  return { id: e.id || e.tagName, delta: (r.top+r.bottom)/2-center,
+                           above: r.top-bar.top, below: bar.bottom-1-r.bottom };
+                });
+            }""")
+        for row in geometry():
+            assert abs(row['delta']) <= 0.5, (width, row)
+            assert row['above'] >= 1.5 and row['below'] >= 1.5, (width, row)
+        active = page.locator('#btn-edit').bounding_box()
+        assert abs(active['y'] - 2) <= 0.5 and abs(active['height'] - 24) <= 0.5, active
+        page.locator('#crumb-name').click()
+        expect(page.locator('#crumb-rename')).to_be_visible()
+        expect(page.locator('#crumb-rename')).to_have_css('outline-offset', '-1px')
+        for row in geometry():
+            assert abs(row['delta']) <= 0.5, (width, row)
+            assert row['above'] >= 1.5 and row['below'] >= 1.5, (width, row)
+        page.locator('#crumb-rename').press('Escape')
+        page.locator('#btn-edit').click()
+        expect(page.locator('#content')).to_be_visible()
+        for row in geometry():
+            assert abs(row['delta']) <= 0.5, (width, row)
+        print(f'Native toolbar {width}×{height}: center 14pt; active background 2pt / 2pt margins; title, input and controls aligned', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mac-server', type=Path, default=ROOT / 'mdread.py')
@@ -153,10 +194,22 @@ def main():
                 page = browser.new_page(viewport={'width': 1068, 'height': 840}, color_scheme='dark')
                 page.add_init_script('window.webkit = { messageHandlers: { mdreadOpen: {} } };')
                 check(page, url, tab_modifier='Alt+' if sys.platform == 'darwin' else '')
-                expect(page.locator('body.native-app .topbar')).to_have_css('height', '36px')
-                assert page.locator('#btn-menu').bounding_box()['y'] == 0
+                check_native_toolbar_geometry(page)
+                # Window state determines horizontal reservation only, not height.
+                bar = page.locator('.topbar')
                 page.evaluate('window.mdreadNativeFullscreen(true)')
-                expect(page.locator('.topbar')).to_have_css('height', '54px')
+                expect(bar).to_have_css('height', '29px')
+                expect(bar).to_have_css('padding-left', '14px')
+                check_native_toolbar_geometry(page)
+                # Recreate the page just as WebKit does for reload or a new server.
+                page.add_init_script('window.__mdreadNativeFullscreen = true;')
+                page.reload()
+                expect(bar).to_have_css('height', '29px')
+                expect(bar).to_have_css('padding-left', '14px')
+                page.evaluate('window.mdreadNativeFullscreen(false)')
+                expect(bar).to_have_css('height', '29px')
+                expect(bar).to_have_css('padding-left', '76px')
+                print('Fullscreen: stable geometry on enter/reload/exit passed', flush=True)
                 print('WebKit desktop: pointer focus, Tab, and Escape passed', flush=True)
         if args.apk:
             apk = args.apk.resolve()

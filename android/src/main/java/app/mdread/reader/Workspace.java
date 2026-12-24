@@ -157,7 +157,7 @@ final class Workspace {
         String root = "/Android/" + Integer.toHexString(selection.toString().hashCode()) + "/" + name;
         return object("app", "mdread", "version", version, "root", root,
             "name", name, "rootLabel", name, "empty", false, "singleFile", folder ? "" : name,
-            "indexReady", true, "indexCount", documents.size());
+            "indexReady", true, "indexCount", documents.size(), "canCreate", false);
     }
 
     JSONObject dir(String path) throws FileNotFoundException {

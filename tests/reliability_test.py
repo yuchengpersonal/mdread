@@ -147,6 +147,11 @@ class ReliabilityTest(unittest.TestCase):
         self.assertEqual(self.request('/api/rescan', {}, {
             'Content-Type': 'application/json', 'X-Mdread': '1', 'Origin': 'https://evil.example'})[0], 403)
 
+    def test_create_has_same_csrf_protection_as_save(self):
+        self.assertEqual(self.request('/api/create', {'path': 'evil.md', 'text': '# Evil\n'}, {
+            'Content-Type': 'application/json', 'X-Mdread': '1', 'Origin': 'https://evil.example'})[0], 403)
+        self.assertFalse((self.root / 'evil.md').exists())
+
     def test_reading_a_stale_index_refreshes_additions_and_removals(self):
         mdread.select_workspace(self.root)
         index = mdread.STATE["index"]
@@ -199,6 +204,54 @@ class ReliabilityTest(unittest.TestCase):
     def test_invalid_unicode_is_rejected_without_killing_connection(self):
         self.assertEqual(self.save(self.doc()['revision'], '\ud800')[0], 400)
         self.assertEqual(self.doc()['text'], '# Original\n')
+
+    def test_create_writes_a_new_document_without_touching_existing_files(self):
+        status, created = self.request('/api/create', {'path': '新建文档.md', 'text': '# 新文档\n\n正文\n'})
+        self.assertEqual(status, 200)
+        self.assertEqual(created['name'], '新建文档.md')
+        self.assertEqual(created['encoding'], 'utf-8')
+        self.assertEqual((self.root / '新建文档.md').read_text(encoding='utf-8'), '# 新文档\n\n正文\n')
+        self.assertEqual(created['revision'], hashlib.sha256((self.root / '新建文档.md').read_bytes()).hexdigest())
+        self.assertEqual(self.file.read_text(encoding='utf-8'), '# Original\n')
+
+    def test_create_refuses_to_overwrite_an_existing_file(self):
+        status, result = self.request('/api/create', {'path': 'one.md', 'text': '# Clobber\n'})
+        self.assertEqual(status, 409)
+        self.assertEqual(result['error'], '同名文件已存在')
+        self.assertEqual(self.file.read_text(encoding='utf-8'), '# Original\n')
+
+    def test_create_can_make_nested_folders_but_stays_inside_the_workspace(self):
+        status, created = self.request('/api/create', {'path': 'notes/2026/today.md', 'text': '# Today\n'})
+        self.assertEqual(status, 200)
+        self.assertEqual(created['path'], 'notes/2026/today.md')
+        self.assertTrue((self.root / 'notes/2026/today.md').is_file())
+        for path in ('../outside.md', '.hidden/new.md', 'notes/.hidden.md', 'image.png'):
+            with self.subTest(path=path):
+                self.assertIn(self.request('/api/create', {'path': path, 'text': 'x'})[0], (400, 415))
+
+    def test_create_requires_a_writable_folder_workspace(self):
+        previous = dict(mdread.STATE)
+        try:
+            mdread.STATE['root'] = None
+            mdread.STATE['single_file'] = None
+            self.assertEqual(self.request('/api/create', {'path': 'new.md', 'text': '# New\n'})[0], 409)
+            mdread.select_workspace(self.file, build_index=False)
+            self.assertEqual(self.request('/api/create', {'path': 'new.md', 'text': '# New\n'})[0], 409)
+        finally:
+            mdread.STATE.clear()
+            mdread.STATE.update(previous)
+
+    def test_create_write_failure_does_not_leave_a_partial_file(self):
+        with mock.patch('mdread.os.fsync', side_effect=OSError('disk full')):
+            self.assertEqual(self.request('/api/create', {'path': 'half.md', 'text': '# Half\n'})[0], 500)
+        self.assertFalse((self.root / 'half.md').exists())
+
+    def test_config_reports_whether_new_documents_can_be_created(self):
+        status, config = self.request('/api/config')
+        self.assertEqual(status, 200)
+        self.assertTrue(config['canCreate'])
+        mdread.select_workspace(self.file, build_index=False)
+        self.assertFalse(self.request('/api/config')[1]['canCreate'])
 
     def test_ipv6_loopback_can_bind_when_available(self):
         try:
