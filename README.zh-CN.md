@@ -6,7 +6,7 @@
 
 **当前版本：** macOS / 浏览器 **1.7.6** · Android **1.0.10**
 
-[下载最新版](https://github.com/yuchengpersonal/mdread/releases/latest) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/yuchengpersonal/mdread/issues)
+[**在线使用 mdread 网页版**](https://yuchengpersonal.github.io/mdread/) · [下载最新版](https://github.com/yuchengpersonal/mdread/releases/latest) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/yuchengpersonal/mdread/issues)
 
 ![mdread 阅读界面与文档大纲](docs/screenshots/reading.png)
 
@@ -19,13 +19,21 @@
 - Android：只读打开已有文件、通过系统文件选择器新建并保存 Markdown、阅读授权文件夹和打印 PDF。
 - 本地离线：渲染依赖随包提供，无需登录，无遥测；本地服务默认仅监听回环地址。
 
+## 直接在浏览器使用
+
+打开 [mdread 网页版](https://yuchengpersonal.github.io/mdread/)，即可选择本地 Markdown 文件或整个文件夹、拖入文档或直接开始新建。与原版共享渲染引擎，支持表格、公式、图表、大纲、查找、源码编辑、适宽及浏览器 PDF 打印；打开对话框内还可以体验虚构示例。
+
+纯前端模式只在当前标签页内处理文件内容与文件名，不上传、不向浏览器存储写入文档数据，也不自动加载外部图片；本地相对图片可通过选择包含图片的文件夹读取。**刷新或关闭前请先下载修改后的副本**。网页版不覆盖原文件，也不监控磁盘变更。网站静态资源由 GitHub Pages 提供，无需登录、Python 或后端 API。
+
+运行 `python3 scripts/build-pages.py` 可重新生成静态站点，`python3 scripts/build-pages.py --check` 校验生成内容。GitHub Pages 使用 `main` 分支的 `/docs`。本地端到端测试：`python3 tests/pages_e2e.py --engine chromium`（安装 WebKit 后也可指定 `--engine webkit`）。
+
 ## 下载
 
 | 平台 | 安装包 | 要求 |
 | --- | --- | --- |
 | macOS | `mdread-apple-silicon-1.7.6.zip` | Apple Silicon Mac，macOS 11 或更新版本 |
 | Android | `mdread-android-1.0.10.apk` | Android 8.0 或更新版本 |
-| 浏览器 | 源码 | Python 3 与现代浏览器 |
+| 浏览器 | [直接打开网页](https://yuchengpersonal.github.io/mdread/) | 现代浏览器；可选本地服务需 Python 3 |
 
 从 [Releases](https://github.com/yuchengpersonal/mdread/releases/latest) 下载，先验证附带的 SHA-256。Mac 应用为 ad-hoc 签名，未经 Developer ID 公证，Gatekeeper 可能要求明确批准。Android 覆盖安装需要同一签名证书；自行签名的构建无法覆盖官方包，卸载前请备份数据。
 
@@ -33,7 +41,7 @@ Mac 解压后将 `mdread.app` 拖入「应用程序」即可；Android 打开 AP
 
 ## 从源码运行
 
-浏览器版仅依赖 Python 标准库和随源码提供的网页资源：
+可选的本地服务版仅依赖 Python 标准库和随源码提供的网页资源：
 
 ```sh
 python3 mdread.py examples

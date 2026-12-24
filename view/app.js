@@ -16,6 +16,9 @@
   const MATH_CLOSE = '\uE001';
   const NATIVE = !!window.webkit?.messageHandlers?.mdreadOpen;
   const ANDROID = html.classList.contains('android-reader');
+  // GitHub Pages: reuse the reader, but never contact a file server or persist document data.
+  const STATIC = html.dataset.mdreadStatic === '1';
+  const viewAsset = rel => STATIC ? new URL(`view/${rel}`, location.href).href : `/view/${rel}`;
   // Android can create new documents through SAF, but opened files stay read-only.
   const readOnlyDocument = () => ANDROID && !state.doc?.unsaved;
   const FILE_DRAWER_WIDTH = 820;
@@ -90,6 +93,7 @@
     mermaidRenderPromise: Promise.resolve(),
     virtualFiles: null,  // browser-dropped files; paths are relative to the dropped folder
     virtualLabel: '',
+    staticPending: new Set(), // modified browser copies not yet exported
     blobUrls: new Map(),
     findHits: [],
     findIndex: -1,
@@ -158,6 +162,14 @@
   }
 
   async function api(url, opts) {
+    if (STATIC) {
+      // Fail closed: even a future server-only action must never send a request.
+      if (url === '/api/config') return { empty: true, canCreate: false, root: '', rootLabel: '浏览器本地文件', version: '1.7.6 Web' };
+      if (url.startsWith('/api/dir?')) return { entries: [] };
+      if (url === '/api/index') return { ready: true, files: [] };
+      if (url.startsWith('/api/link-targets?')) return {};
+      throw new Error('网页版只处理当前标签页内的本地文件');
+    }
     const res = await fetch(url, opts);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -313,6 +325,7 @@
   }
 
   async function saveVirtualWorkspace(files, label) {
+    if (STATIC) return; // Pages project paths share an origin: do not retain private files in IndexedDB.
     const id = sessionStorage.getItem(VIRTUAL_SESSION_KEY) ||
       (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
     const db = await openVirtualDb();
@@ -329,6 +342,7 @@
   }
 
   async function restoreVirtualWorkspace() {
+    if (STATIC) return false;
     const id = sessionStorage.getItem(VIRTUAL_SESSION_KEY);
     if (!id) return false;
     const db = await openVirtualDb();
@@ -996,13 +1010,28 @@
   function sanitize(dirty) {
     // 缺了消毒库就宁可报错，也不能把未消毒的 HTML 直接插进页面
     if (!window.DOMPurify) throw new Error('DOMPurify 未加载，已停止渲染以保护本地文件');
-    return window.DOMPurify.sanitize(dirty, {
+    const options = {
       ADD_TAGS: ['details', 'summary', 'kbd', 'mark', 'input', 'section', 'figure', 'figcaption', 'dl', 'dt', 'dd'],
       ADD_ATTR: ['id', 'class', 'target', 'rel', 'align', 'checked', 'disabled', 'type', 'start', 'value', 'colspan', 'rowspan', 'loading', 'data-lang'],
       FORBID_TAGS: ['style', 'script', 'iframe', 'object', 'embed', 'form', 'base', 'meta', 'link'],
       FORBID_ATTR: ['style', 'onerror', 'onload', 'onclick'],
       ALLOW_DATA_ATTR: false,
+    };
+    if (!STATIC) return window.DOMPurify.sanitize(dirty, options);
+    // Parse in an inert fragment. Make image sources inert until rewritten to
+    // explicitly selected local blobs; disallow active/media elements and URL-bearing extras.
+    options.USE_PROFILES = { html: true };
+    options.FORBID_TAGS.push('video', 'audio', 'source', 'track', 'picture', 'svg', 'math');
+    options.FORBID_ATTR.push('srcset', 'poster', 'background', 'ping', 'action', 'formaction', 'autoplay');
+    options.RETURN_DOM_FRAGMENT = true;
+    const fragment = window.DOMPurify.sanitize(dirty, options);
+    fragment.querySelectorAll('img[src]').forEach(image => {
+      image.setAttribute('data-mdread-src', image.getAttribute('src'));
+      image.removeAttribute('src');
     });
+    const inert = document.createElement('template');
+    inert.content.append(fragment);
+    return inert.innerHTML;
   }
 
   function slugify(text, used) {
@@ -1135,6 +1164,8 @@
   }
 
   async function setVirtualWorkspace(files, firstPath, label = '拖入的文件') {
+    if (!confirmStaticWorkspaceReplacement()) return false;
+    if (STATIC) { state.staticPending.clear(); state.positions = {}; }
     ++state.loadSeq;
     ++state.workspaceSeq;
     setEditing(false, { silent: true, keepRendered: true });
@@ -1267,6 +1298,7 @@
     const emptyWorkspace = !imported && !!state.cfg?.empty && !hasFiles;
     document.body.classList.toggle('empty-workspace', emptyWorkspace);
     $('#btn-return-workspace').classList.toggle('hidden', !imported);
+    if (STATIC) $('#btn-return-workspace').textContent = '清空已打开文件';
   }
 
   /* ------------------------------------------------------------------ */
@@ -1626,8 +1658,15 @@
         void openDoc(path, { anchor, checkAnchor: true });
       });
     } else if (kind === 'asset') {
-      const url = file ? virtualUrl(path, file) : '/api/asset?path=' + encodeURIComponent(path);
-      setExternalLink(link, fragment ? url + '#' + fragment : url);
+      if (STATIC && file) {
+        // Never navigate to an untrusted local blob (e.g. a spoofed HTML/PDF MIME).
+        link.setAttribute('href', virtualUrl(path, new Blob([file], { type: 'application/octet-stream' }), 'download:'));
+        link.setAttribute('download', file.name);
+        link.setAttribute('title', '下载本地文件');
+      } else {
+        const url = file ? virtualUrl(path, file) : '/api/asset?path=' + encodeURIComponent(path);
+        setExternalLink(link, fragment ? url + '#' + fragment : url);
+      }
     } else {
       link.setAttribute('title', '本地文件找不到或无法预览');
     }
@@ -1696,11 +1735,21 @@
     void checkLocalLinks(pending);
 
     $$('img', root).forEach((img) => {
-      const src = img.getAttribute('src') || '';
+      const src = (STATIC ? img.getAttribute('data-mdread-src') : img.getAttribute('src')) || '';
+      if (STATIC) {
+        img.removeAttribute('data-mdread-src');
+        // Data raster images are self-contained; remote images and other schemes stay unloaded.
+        if (/^data:image\/(?:png|jpeg|gif|webp|avif|bmp|x-icon);base64,/i.test(src)) {
+          img.src = src; bindLightbox(img); return;
+        }
+        if (!src || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(src)) {
+          img.alt = img.alt || '网页版不会加载远程图片'; return;
+        }
+      }
       if (!src || /^(https?:|data:|\/\/)/i.test(src)) { bindLightbox(img); return; }
       const path = localLinkPath(src.split('#')[0], doc);
       const file = doc.virtual && state.virtualFiles?.get(path);
-      if (!path || (doc.virtual && !file)) {
+      if (!path || (doc.virtual && !file) || (STATIC && !/\.(png|jpe?g|gif|webp|avif|bmp|ico|tiff?|svg)$/i.test(path))) {
         img.alt = img.alt || '找不到图片';
         img.removeAttribute('src');
         return;
@@ -1726,9 +1775,10 @@
     });
   }
 
-  function virtualUrl(path, file) {
-    if (!state.blobUrls.has(path)) state.blobUrls.set(path, URL.createObjectURL(file));
-    return state.blobUrls.get(path);
+  function virtualUrl(path, file, kind = '') {
+    const key = kind + path;
+    if (!state.blobUrls.has(key)) state.blobUrls.set(key, URL.createObjectURL(file));
+    return state.blobUrls.get(key);
   }
 
   // 用 KaTeX 渲染占位符里的 LaTeX（原文未经 Markdown 转义，因此 \\ \, _ 都完好）
@@ -1788,7 +1838,7 @@
     if (state.mermaidFailed) return null;
     if (!state.mermaid) {
       if (!state.mermaidLoading) state.mermaidLoading = (async () => {
-        if (!window.mermaid) await loadScript('/view/vendor/mermaid.min.js');
+        if (!window.mermaid) await loadScript(viewAsset('vendor/mermaid.min.js'));
         if (!window.mermaid) throw new Error('mermaid 脚本已下载但未注册全局对象');
         window.mermaid.initialize(mermaidOptions());
         state.mermaid = window.mermaid;
@@ -1986,6 +2036,7 @@
   function rememberPosition() {
     if (!state.doc || state.editing || isComposing()) return;
     state.positions[state.doc.path] = $('#read-area').scrollTop;
+    if (STATIC) return;
     clearTimeout(rememberPosition.timer);
     rememberPosition.timer = setTimeout(() => {
       try {
@@ -2103,6 +2154,7 @@
   /* 最近打开                                                            */
   /* ------------------------------------------------------------------ */
   function pushRecent(path) {
+    if (STATIC) return;
     state.recent = [path, ...state.recent.filter((p) => p !== path)].slice(0, 10);
     try { localStorage.setItem(`${LSK.recent}:${workspaceKey()}`, JSON.stringify(state.recent)); } catch { /* 存储被禁用 */ }
   }
@@ -2121,6 +2173,7 @@
   }
 
   function saveComposerDraftNow() {
+    if (STATIC) return true; // composer remains available in this tab only.
     try {
       if (!composerHasContent() || state.composer.saved) {
         localStorage.removeItem(COMPOSER_DRAFT_KEY);
@@ -2137,6 +2190,7 @@
   }
 
   function restoreComposerDraft() {
+    if (STATIC) return false;
     try {
       const saved = JSON.parse(localStorage.getItem(COMPOSER_DRAFT_KEY) || 'null');
       if (!saved || typeof saved.text !== 'string') return false;
@@ -2158,6 +2212,7 @@
   }
 
   function clearComposerDraft() {
+    if (STATIC) return;
     try { localStorage.removeItem(COMPOSER_DRAFT_KEY); } catch { /* 存储不可用 */ }
   }
 
@@ -2176,6 +2231,12 @@
   function updateComposerUI() {
     const saving = isComposing() && state.composer.saving;
     $('#btn-save').disabled = !state.doc || readOnlyDocument() || saving || (isComposing() && !composerHasContent());
+    if (STATIC) {
+      $('#btn-save').title = isComposing() ? '下载 Markdown (⌘S)' : '下载副本 (⌘S)';
+      $('#btn-save').setAttribute('aria-label', isComposing() ? '下载 Markdown' : '下载副本');
+      const marker = $('#web-status');
+      if (marker) marker.textContent = state.staticPending.size ? `${state.staticPending.size} 份修改待下载` : '仅当前标签页 · 本地处理';
+    }
     $('#btn-editor-download').classList.toggle('hidden', !state.doc || !state.editing || !!state.doc.virtual || isComposing());
     $('#editor').readOnly = saving || readOnlyDocument();
     $('#btn-new').disabled = saving;
@@ -2243,14 +2304,14 @@
     if (!backedUp && !markComposerChanged.warned) {
       markComposerChanged.warned = true; toast('无法备份草稿，请先保存文件再关闭', 4000);
     }
-    editorSaveStatus(backedUp ? '新文档尚未保存到文件' : '草稿备份失败，请先保存文件');
+    editorSaveStatus(STATIC ? '草稿仅在当前标签页，请下载保存' : backedUp ? '新文档尚未保存到文件' : '草稿备份失败，请先保存文件');
     reportDirty();
   }
 
   async function showComposer({ push = true, focus = true } = {}) {
     if (state.savePromise) await state.savePromise;
     if (isComposing()) {
-      state.doc.virtual = !!state.virtualFiles;
+      state.doc.virtual = STATIC || !!state.virtualFiles;
       if (focus && !state.editing) setEditing(true);
       if (focus) focusControl($('#editor'));
       return true;
@@ -2261,7 +2322,7 @@
     setEditing(false, { silent: true, keepRendered: true });
     if (!$('#find-bar').classList.contains('hidden')) closeDocFind();
     state.doc = { unsaved: true, path: '', dir: '', name: composerFilename(), text: state.composer.text,
-      savedText: '', virtual: !!state.virtualFiles };
+      savedText: '', virtual: STATIC || !!state.virtualFiles };
     state.loading = false;
     state.dirty = false;
     state.lastSaveError = '';
@@ -2387,7 +2448,7 @@
   }
 
   async function saveComposerInBrowser(name, text) {
-    if (typeof window.showSaveFilePicker === 'function') {
+    if (!STATIC && typeof window.showSaveFilePicker === 'function') {
       let handle = null;
       try {
         handle = await window.showSaveFilePicker({
@@ -2427,7 +2488,7 @@
     state.composer.saved = true;
     clearComposerDraft();
     updateComposerUI();
-    toast('已下载 Markdown 文件');
+    toast(STATIC ? '已发起下载，请确认文件保存完成' : '已下载 Markdown 文件');
     reportDirty();
     return true;
   }
@@ -2538,6 +2599,7 @@
     if (!state.doc || readOnlyDocument()) return;
     if (isComposing()) { state.composer.text = state.doc.text; markComposerChanged(); return; }
     state.dirty = state.doc.text !== state.doc.savedText;
+    if (STATIC && state.dirty) state.staticPending.add(state.doc.path);
     if (!state.conflict) state.lastSaveError = '';
     reportDirty();
     preserveDraft();
@@ -2573,7 +2635,7 @@
       const editor = $('#editor');
       if (editor.value !== state.doc.text) editor.value = state.doc.text;
       $('#btn-save').title = state.doc?.virtual && !isComposing() ? '下载副本 (⌘S)' : '保存 (⌘S)';
-      editorSaveStatus(isComposing() ? (composerHasContent() ? '新文档尚未保存到文件' : '新建文档') : state.doc?.virtual ? '浏览器副本' :
+      editorSaveStatus(STATIC ? (isComposing() ? '仅当前标签页 · 下载 Markdown 保存' : '浏览器副本 · 下载保存，不覆盖原文件') : isComposing() ? (composerHasContent() ? '新文档尚未保存到文件' : '新建文档') : state.doc?.virtual ? '浏览器副本' :
         state.conflict ? '原文件已变更；请下载草稿或重新载入' : state.dirty ? '等待自动保存…' : '所有更改已保存');
       if (opts.focus !== false) editor.focus();
       const [start, end, top] = state.doc.editorSelection || [0, 0, 0];
@@ -2646,7 +2708,7 @@
     state.lastSaveError = '';
     reportDirty();
     preserveDraft();
-    editorSaveStatus(state.dirty ? '等待自动保存…' : '所有更改已保存');
+    editorSaveStatus(STATIC ? '更改仅保留在标签页，请下载副本' : state.dirty ? '等待自动保存…' : '所有更改已保存');
     if (state.dirty) return saveDoc({ silent });
     if (!silent && !doc.virtual) toast('已保存 ✓');
     return true;
@@ -2658,8 +2720,9 @@
     const doc = state.doc;
     if (!doc || !(await saveDoc({ silent: doc.virtual }))) return;
     if (!doc.virtual) return;
-    downloadDraft();
-    toast('已下载副本；原文件未改动');
+    if (STATIC) { downloadText(doc.text, doc.name); state.staticPending.delete(doc.path); updateComposerUI(); }
+    else downloadDraft();
+    toast(STATIC ? '已发起下载；原文件未改动' : '已下载副本；原文件未改动');
   }
 
   function downloadDraft() {
@@ -2674,11 +2737,17 @@
     await openDoc(state.doc.path, { force: true, push: false, discardDraft: true });
   }
 
+  function confirmStaticWorkspaceReplacement() {
+    return !STATIC || !state.staticPending.size || confirm('还有修改过的文件没有下载副本。确定要清空当前文件吗？');
+  }
+
   async function showHome({ returnToLocal = false, push = true } = {}) {
     if ((state.dirty || state.savePromise) && !(await saveDoc({ silent: true }))) return false;
     if (returnToLocal) {
+      if (!confirmStaticWorkspaceReplacement()) return false;
+      if (STATIC) { state.staticPending.clear(); state.positions = {}; }
       ++state.workspaceSeq;
-      try { sessionStorage.removeItem(VIRTUAL_SESSION_KEY); } catch { /* 存储不可用 */ }
+      if (!STATIC) { try { sessionStorage.removeItem(VIRTUAL_SESSION_KEY); } catch { /* 存储不可用 */ } }
       state.virtualFiles = null;
       state.virtualLabel = '';
       for (const url of state.blobUrls.values()) URL.revokeObjectURL(url);
@@ -2774,6 +2843,7 @@
       nativeOpen.postMessage('any');
       return;
     }
+    if (STATIC) { showOverlay($('#web-open-overlay')); return; }
     $('#file-picker').click();
   }
 
@@ -2830,8 +2900,8 @@
     };
     frame.srcdoc = `<!doctype html><html lang="zh-CN" data-theme="light" data-font="sans" class="pdf-export-document"><head>
       <meta charset="utf-8"><title>${title} · PDF 预览</title>
-      <link rel="stylesheet" href="${location.origin}/view/vendor/katex.min.css">
-      <link rel="stylesheet" href="${location.origin}/view/style.css">
+      <link rel="stylesheet" href="${new URL(viewAsset('vendor/katex.min.css'), location.href).href}">
+      <link rel="stylesheet" href="${new URL(viewAsset('style.css'), location.href).href}">
       <style>
         html,body{height:auto!important;overflow:visible!important;margin:0!important;background:#fff!important}
         @media screen {
@@ -3026,7 +3096,10 @@
     if (ANDROID) return;
     const files = new Map();
     for (const file of Array.from(input.files || [])) {
-      files.set(file.name, file);
+      const path = STATIC ? (file.webkitRelativePath || file.name) : file.name;
+      if (STATIC && path.split('/').some(part => part.startsWith('.') || ['node_modules', '__pycache__', 'venv'].includes(part))) continue;
+      if (STATIC && files.size >= 20000) break;
+      files.set(path, file);
     }
     input.value = '';
     const docs = Array.from(files.keys()).filter(isDocument);
@@ -3036,8 +3109,8 @@
     }
     if ((state.dirty || state.savePromise) && !(await saveDoc({ silent: true })) &&
         !confirm('当前文件仍有未保存的修改。确定要放弃并打开其它内容吗？')) return;
-    const label = docs.length === 1 ? docs[0] : '已选择的文件';
-    await setVirtualWorkspace(files, docs.length === 1 ? docs[0] : '', label);
+    const label = STATIC && docs[0].includes('/') ? docs[0].split('/')[0] : docs.length === 1 ? docs[0] : '已选择的文件';
+    await setVirtualWorkspace(files, STATIC ? docs.slice().sort()[0] : docs.length === 1 ? docs[0] : '', label);
   }
 
   function readEntryFiles(entry, files) {
@@ -3084,7 +3157,7 @@
         !confirm('当前文件仍有未保存的修改。确定要放弃并打开拖入的内容吗？')) return;
     const docs = Array.from(files.keys()).filter(isDocument);
     const label = entries.length === 1 ? entries[0].name : '拖入的文件';
-    await setVirtualWorkspace(files, docs.length === 1 ? docs[0] : '', label);
+    await setVirtualWorkspace(files, STATIC ? docs.slice().sort()[0] : docs.length === 1 ? docs[0] : '', label);
   }
 
   function bindEvents() {
@@ -3121,6 +3194,19 @@
     $('#btn-open-side').addEventListener('click', chooseWorkspace);
     $('#btn-open').addEventListener('click', chooseWorkspace);
     $('#file-picker').addEventListener('change', (e) => usePickedFiles(e.target));
+    if (STATIC) {
+      const dialog = $('#web-open-overlay');
+      $('#web-open-file').addEventListener('click', () => { closeOverlay(dialog); $('#file-picker').click(); });
+      $('#web-open-folder').addEventListener('click', () => { closeOverlay(dialog); $('#folder-picker').click(); });
+      $('#folder-picker').addEventListener('change', e => usePickedFiles(e.target));
+      $('#web-open-cancel').addEventListener('click', () => closeOverlay(dialog));
+      $('#web-open-demo').addEventListener('click', async () => {
+        closeOverlay(dialog);
+        if ((state.dirty || state.savePromise) && !(await saveDoc({ silent: true }))) return;
+        const file = new File([window.mdreadWebDemo], '示例.md', { type: 'text/markdown' });
+        await setVirtualWorkspace(new Map([[file.name, file]]), file.name, '示例文档');
+      });
+    }
 
     $('#crumb-name').addEventListener('click', beginRename);
     $('#crumb-rename').addEventListener('blur', () => finishRename());
@@ -3291,7 +3377,7 @@
       preserveDraft();
       saveComposerDraftNow();
       if (window.webkit?.messageHandlers?.mdreadClose) return;
-      if (state.dirty || state.savePromise || composerIsDirty()) { e.preventDefault(); e.returnValue = ''; }
+      if (state.dirty || state.savePromise || composerIsDirty() || (STATIC && (state.staticPending.size || (composerHasContent() && !state.composer.saved)))) { e.preventDefault(); e.returnValue = ''; }
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && state.dirty) void saveDoc({ silent: true });
@@ -3680,6 +3766,12 @@
 
     try {
       state.cfg = await api('/api/config');
+      if (STATIC) {
+        state.settings.autoReload = false;
+        $('#opt-autoreload').closest('label').hidden = true;
+        $('#opt-autoreload').disabled = true;
+        try { window.opener = null; } catch { /* optional browser hardening */ }
+      }
     } catch {
       toast('无法连接到 mdread 服务端');
       return;
@@ -3687,6 +3779,7 @@
     const version = $('#settings-version');
     if (version) version.textContent = state.cfg.version ? `mdread ${state.cfg.version}` : 'mdread';
     try {
+      if (STATIC) throw new Error('document history disabled on Pages');
       const recent = JSON.parse(localStorage.getItem(`${LSK.recent}:${workspaceKey()}`) || '[]');
       state.recent = Array.isArray(recent) ? recent.filter((p) => typeof p === 'string').slice(0, 10) : [];
       const positions = JSON.parse(localStorage.getItem(`mdread:positions:${workspaceKey()}`) || '{}');
@@ -3696,7 +3789,7 @@
     reportDirty();
 
     let hadVirtualSession = false;
-    try { hadVirtualSession = !!sessionStorage.getItem(VIRTUAL_SESSION_KEY); } catch { /* 浏览器禁用会话存储 */ }
+    try { hadVirtualSession = !STATIC && !!sessionStorage.getItem(VIRTUAL_SESSION_KEY); } catch { /* 浏览器禁用会话存储 */ }
     try { if (!ANDROID) await restoreVirtualWorkspace(); }
     catch (err) { console.warn('[mdread] 恢复临时文件失败：', err); }
     if (hadVirtualSession && !state.virtualFiles && state.cfg.empty) {

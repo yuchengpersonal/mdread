@@ -6,7 +6,7 @@ A local-first Markdown reader and editor for macOS, your browser, and Android. R
 
 **Current versions:** macOS / browser **1.7.6** · Android **1.0.10**
 
-[Download the latest release](https://github.com/yuchengpersonal/mdread/releases/latest) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/yuchengpersonal/mdread/issues)
+[**Open mdread Web**](https://yuchengpersonal.github.io/mdread/) · [Download the latest release](https://github.com/yuchengpersonal/mdread/releases/latest) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/yuchengpersonal/mdread/issues)
 
 ![mdread reading and outline view](docs/screenshots/reading.png)
 
@@ -19,13 +19,21 @@ A local-first Markdown reader and editor for macOS, your browser, and Android. R
 - Android: view existing files read-only, create and save a new Markdown document using the Android system picker, browse authorized folders, and print to PDF.
 - Local and offline: bundled rendering dependencies, no sign-in or telemetry. The local server binds to loopback by default.
 
+## Use in your browser
+
+[Launch mdread Web](https://yuchengpersonal.github.io/mdread/) directly on GitHub Pages. Open local Markdown files or an entire folder, drag files into the reader, or start writing a blank document. The same rendering engine supports tables, math, diagrams, outlines, search, source editing, fit-width and print-to-PDF. Use the open dialog to try a bundled synthetic example.
+
+The hosted edition is fully client-side: document data and filenames are kept in the current tab, not uploaded or persisted in browser storage. External image URLs are not loaded automatically. Select a local folder containing the referenced images instead. Changes are held in the tab; **download a copy before refreshing or closing**. The hosted edition does not overwrite the original file or monitor disk changes. It loads its own static assets from GitHub Pages; no account, Python server or API is needed.
+
+To reproduce the static site, run `python3 scripts/build-pages.py` and `python3 scripts/build-pages.py --check`. The generated `docs/` directory is the Pages publishing source (`main`, `/docs`). To exercise the actual static path locally, run `python3 tests/pages_e2e.py --engine chromium` (or `--engine webkit` with Playwright WebKit installed).
+
 ## Download
 
 | Platform | Package | Requirements |
 | --- | --- | --- |
 | macOS | `mdread-apple-silicon-1.7.6.zip` | Apple Silicon Mac, macOS 11 or later |
 | Android | `mdread-android-1.0.10.apk` | Android 8.0 or later |
-| Browser | Source code | Python 3 and a modern browser |
+| Browser | [Web app](https://yuchengpersonal.github.io/mdread/) | Modern browser; Python only for optional local server |
 
 Download from [Releases](https://github.com/yuchengpersonal/mdread/releases/latest). Verify the files with the provided SHA-256 checksums before opening them. The Mac app uses an ad-hoc signature and is not Developer ID notarized; Apple Gatekeeper may require explicit approval. Android upgrades require the same signing certificate; builds you sign yourself cannot replace an official install without uninstalling it. Back up data before any uninstall.
 
@@ -33,7 +41,7 @@ On macOS, unzip the archive and drag `mdread.app` into Applications. On Android,
 
 ## Run from source
 
-The browser edition uses only the Python standard library and bundled web assets:
+The optional local-server edition uses only the Python standard library and bundled web assets:
 
 ```sh
 python3 mdread.py examples

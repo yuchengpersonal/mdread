@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128"
+     role="img" aria-labelledby="title description">
+  <title id="title">mdread</title>
+  <desc id="description">纯黑底上，两张暖白色和琥珀色的书页组成字母 M。</desc>
+  <defs>
+    <path id="tile" d="M45 11h38c26 0 34 8 34 34v38c0 26-8 34-34 34H45c-26 0-34-8-34-34V45c0-26 8-34 34-34Z"/>
+    <linearGradient id="amber" x1="94" y1="36" x2="68" y2="92" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFD18A"/>
+      <stop offset="1" stop-color="#F6AA48"/>
+    </linearGradient>
+  </defs>
+  <use href="#tile" fill="#000000"/>
+  <!-- The two pages meet at the M and then separate at the lower gutter. -->
+  <path fill="url(#amber)"
+        d="M63.8 50.1 91.3 35.8c3.3-1.7 7.2.7 7.2 4.4v37.1c0 2.6-2 4.8-4.6 5
+           -10.6.8-20.1 4.1-28.7 10.1V80.2c6.6-4.1 14.1-6.8 22.3-8.1V50.3L63.8 63.4Z"/>
+  <path fill="#FFF2D9"
+        d="M64 50 36.7 35.8c-3.3-1.7-7.2.7-7.2 4.4v37.1c0 2.6 2 4.8 4.6 5
+           10.6.8 20.1 4.1 28.7 10.1V80.2c-6.6-4.1-14.1-6.8-22.3-8.1V50.3L64 63.3Z"/>
+</svg>
