@@ -58,14 +58,14 @@ console.log(message);
 '''
 DIALOG = '''<div class="overlay hidden" id="web-open-overlay" role="dialog" aria-modal="true" aria-labelledby="web-open-title">
   <div class="panel web-open-panel">
-    <header class="dialog-head"><div><h2 id="web-open-title">打开 Markdown</h2><p>仅在本标签页处理，文件不会上传</p></div>
+    <header class="dialog-head"><div><h2 id="web-open-title">打开 Markdown</h2><p id="web-open-privacy">仅本地读取，不会上传。</p></div>
     <button class="icon-btn" type="button" id="web-open-cancel" aria-label="取消"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
     <div class="web-open-options">
       <button type="button" id="web-open-file" class="web-open-option"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 13h6M9 17h6"/></svg><span><strong>打开文件</strong><small>选择一个或多个 Markdown 文档</small></span><span aria-hidden="true">›</span></button>
       <button type="button" id="web-open-folder" class="web-open-option"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h7l2 2h9v11H3z"/></svg><span><strong>打开文件夹</strong><small>浏览文件树、相对链接及本地图片</small></span><span aria-hidden="true">›</span></button>
       <button type="button" id="web-open-demo" class="web-open-option"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5"/></svg><span><strong>体验示例</strong><small>通过虚构文档体验公式、图表和排版</small></span><span aria-hidden="true">›</span></button>
     </div>
-    <footer class="web-open-foot">关闭或刷新页面会清空文件。编辑后请下载副本；不会覆盖你选择的原文件。</footer>
+    <footer class="web-open-foot"><span>关闭或刷新页面会清空文件；请下载修改后的副本，不覆盖原文件。</span><button type="button" id="web-open-compat" class="web-open-compat hidden" aria-pressed="false">兼容选择器</button></footer>
   </div>
 </div>
 <input id="folder-picker" type="file" class="hidden" webkitdirectory multiple />
@@ -79,7 +79,9 @@ CSS = '''/* Static browser edition only. */
 .web-open-option svg {width:26px;height:26px; fill:none;stroke:var(--accent);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;}
 .web-open-option strong,.web-open-option small {display:block;}.web-open-option strong {font-size:14px;color:var(--text-strong);}.web-open-option small {margin-top:3px; font-size:12px;color:var(--muted);}
 .web-open-option span:last-child {font-size:21px;color:var(--muted);}
-.web-open-foot {padding:0 16px 16px; font-size:12px;line-height:1.6;color:var(--muted);}
+.web-open-foot {padding:0 16px 16px; font-size:12px;line-height:1.6;color:var(--muted); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:5px;}
+.web-open-compat {font:inherit; color:var(--muted); border:0; background:transparent; padding:4px 0; cursor:pointer; white-space:nowrap;}
+.web-open-compat[aria-pressed="true"],.web-open-compat:hover {color:var(--accent);text-decoration:underline;}
 html[data-mdread-static] #editor-hint { order:2; position:static; flex:none; width:auto; height:auto; clip-path:none; padding:6px 16px; color:var(--muted); background:var(--surface-2); border-top:1px solid var(--border); font-size:11px; line-height:1.4; }
 @media(max-width:860px){.web-status{display:none;}.web-open-options{padding:12px;}.web-open-option{padding:12px;}}
 '''

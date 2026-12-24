@@ -106,6 +106,78 @@ def verify(browser, url, fixture, output_dir, engine):
     print(f'{engine}: static prefix /mdread/, new/read/edit/download, folder/link/image, formula/diagram, search/fit/PDF preview, mobile and privacy PASS',flush=True)
 
 
+def verify_picker(browser, url, engine, fixture):
+    # Native handle fixtures run the actual application entry points; the
+    # OS-owned dialog itself is not simulated as a network upload.
+    context=browser.new_context(viewport={'width':1440,'height':900})
+    context.add_init_script(r'''window.pickerCalls=[];window.readPaths=[];window.pickerResult="success";
+      const handle=(name,text,mime="text/markdown")=>({kind:"file",name,getFile:async()=>{readPaths.push(name);return new File([text],name,{type:mime})}});
+      const directory=(name,children)=>({kind:"directory",name,async *entries(){for(const e of children)yield [e.name,e]}});
+      const check=()=>{if(pickerResult==="cancel")throw new DOMException("Canceled","AbortError");if(pickerResult==="denied")throw new DOMException("Denied","NotAllowedError")};
+      Object.defineProperty(window,"showOpenFilePicker",{configurable:true,value:async options=>{pickerCalls.push(["file",options]);check();return [handle("native.md","# Native file"),handle("other.md","# Other document")]}});
+      Object.defineProperty(window,"showDirectoryPicker",{configurable:true,value:async options=>{pickerCalls.push(["folder",options]);check();return directory("Native folder",[
+        handle("01.md","# Native folder\n\n[Next](sub/02.md)\n\n![native image](dot.png)"),
+        handle("dot.png",Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a58kAAAAASUVORK5CYII="),c=>c.charCodeAt(0)),"image/png"),
+        directory("sub",[handle("02.md","# Native relative link\n\n[Back](../01.md)")]),
+        directory(".secret",[handle("ignore.md","# Never read")]),
+        directory("node_modules",[handle("ignore-dependency.md","# Never read")])
+      ])}});
+    ''')
+    requests=[];errors=[];unexpected=[]
+    pg=context.new_page()
+    def guard(route):
+        if route.request.method!='GET' or not (route.request.url.startswith(url) or route.request.url.startswith('blob:'+url.split('/mdread/')[0]+'/') or route.request.url.startswith('data:')):unexpected.append(route.request.url);route.abort()
+        else:route.continue_()
+    pg.route('**/*',guard);pg.on('request',lambda r:requests.append(r.url) if r.url.startswith(('http://','https://')) else None);pg.on('pageerror',lambda e:errors.append(str(e)))
+    pg.goto(url,wait_until='networkidle');initial=len(requests)
+    def open_dialog():pg.locator('#btn-open').click();expect(pg.locator('#web-open-overlay')).to_be_visible()
+    open_dialog();expect(pg.locator('#web-open-privacy')).to_have_text('仅本地读取，不会上传。')
+    pg.locator('#web-open-file').click();expect(pg.locator('#content h1')).to_contain_text('Native file')
+    assert pg.evaluate('pickerCalls[0][1].multiple') is True
+    open_dialog();pg.locator('#web-open-folder').click();expect(pg.locator('#content h1')).to_contain_text('Native folder')
+    assert pg.evaluate('pickerCalls[1][1]')=={'mode':'read'}
+    expect(pg.locator('#content img[alt="native image"]')).to_have_attribute('src',re.compile('^blob:'));pg.wait_for_function("document.querySelector('#content img[alt=\"native image\"]')?.naturalWidth > 0")
+    assert 'ignore.md' not in pg.evaluate('readPaths') and 'ignore-dependency.md' not in pg.evaluate('readPaths')
+    pg.locator('#content a').filter(has_text='Next').click();expect(pg.locator('#content h1')).to_contain_text('Native relative link')
+    pg.locator('#content a').filter(has_text='Back').click();expect(pg.locator('#content h1')).to_contain_text('Native folder')
+    pg.evaluate("pickerResult='cancel'");open_dialog();pg.locator('#web-open-folder').click();expect(pg.locator('#content h1')).to_contain_text('Native folder')
+    pg.evaluate("pickerResult='denied'");open_dialog();pg.locator('#web-open-file').click();expect(pg.locator('#toast')).to_contain_text('系统选择失败')
+    expect(pg.locator('#content h1')).to_contain_text('Native folder')
+    pg.evaluate("pickerResult='success'")
+    pg.locator('#btn-edit').click();edited='# Keep dirty local copy\n';pg.locator('#editor').fill(edited);pg.wait_for_timeout(800)
+    pg.once('dialog',lambda d:d.dismiss());open_dialog();pg.locator('#web-open-file').click()
+    expect(pg.locator('#editor')).to_have_value(edited)
+    pg.locator('#btn-edit').click();expect(pg.locator('#content h1')).to_contain_text('Keep dirty local copy')
+    # Replacement is now explicitly allowed; no write to a source handle.
+    pg.once('dialog',lambda d:d.accept())
+    # User can explicitly switch to the old picker if the native one rejects a
+    # location. No automatic second dialog and no original-file write.
+    open_dialog();pg.locator('#web-open-compat').click()
+    expect(pg.locator('#web-open-privacy')).to_contain_text('文件仍在本地')
+    with pg.expect_file_chooser() as chooser:pg.locator('#web-open-file').click()
+    chooser.value.set_files({'name':'compat.md','mimeType':'text/markdown','buffer':b'# Compatibility file'})
+    expect(pg.locator('#content h1')).to_contain_text('Compatibility file')
+    folder=fixture/'PickerFallback';folder.mkdir(exist_ok=True);(folder/'read.md').write_text('# Compatibility folder')
+    open_dialog()
+    with pg.expect_file_chooser() as chooser:pg.locator('#web-open-folder').click()
+    chooser.value.set_files(str(folder));expect(pg.locator('#content h1')).to_contain_text('Compatibility folder')
+    open_dialog();pg.locator('#web-open-compat').click();expect(pg.locator('#web-open-privacy')).to_have_text('仅本地读取，不会上传。')
+    pg.locator('#web-open-file').click();expect(pg.locator('#content h1')).to_contain_text('Native file')
+    assert len(requests)==initial and not unexpected and not errors,(requests[initial:],unexpected,errors)
+    context.close()
+    # A browser without the modern API retains the same one-click input.
+    context=browser.new_context()
+    context.add_init_script('Object.defineProperty(window,"showOpenFilePicker",{configurable:true,value:undefined});Object.defineProperty(window,"showDirectoryPicker",{configurable:true,value:undefined})')
+    pg=context.new_page();pg.goto(url);pg.locator('#btn-open').click()
+    expect(pg.locator('#web-open-privacy')).to_contain_text('文件仍在本地')
+    expect(pg.locator('#web-open-compat')).to_be_hidden()
+    with pg.expect_file_chooser() as chooser:pg.locator('#web-open-file').click()
+    chooser.value.set_files({'name':'fallback.md','mimeType':'text/markdown','buffer':b'# Fallback file'})
+    expect(pg.locator('#content h1')).to_contain_text('Fallback file')
+    context.close()
+    print(f'{engine}: native read-only handle integration, relative folder navigation, cancel/denial, and actual compatibility picker PASS',flush=True)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__); parser.add_argument('--engine',choices=['chromium','webkit'],default='chromium'); parser.add_argument('--screenshots',type=Path); args=parser.parse_args()
     (ROOT/'tmp').mkdir(exist_ok=True)
@@ -113,6 +185,8 @@ def main():
         args.screenshots=args.screenshots.resolve(); args.screenshots.relative_to(ROOT); args.screenshots.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='pages-test-',dir=ROOT/'tmp') as tmp, static_server() as url, sync_playwright() as p:
         env=dict(os.environ,TMPDIR=tmp); runner=getattr(p,args.engine)
-        with runner.launch(env=env) as browser: verify(browser,url,Path(tmp),args.screenshots,args.engine)
+        with runner.launch(env=env) as browser:
+            verify(browser,url,Path(tmp),args.screenshots,args.engine)
+            verify_picker(browser,url,args.engine,Path(tmp))
 
 if __name__=='__main__': main()

@@ -25,6 +25,8 @@ A local-first Markdown reader and editor for macOS, your browser, and Android. R
 
 The hosted edition is fully client-side: document data and filenames are kept in the current tab, not uploaded or persisted in browser storage. External image URLs are not loaded automatically. Select a local folder containing the referenced images instead. Changes are held in the tab; **download a copy before refreshing or closing**. The hosted edition does not overwrite the original file or monitor disk changes. It loads its own static assets from GitHub Pages; no account, Python server or API is needed.
 
+On supported browsers the web edition uses the system read-only file/folder picker. The compatible picker is always available; its browser-controlled “Upload” wording only grants local read access. No handles are persisted.
+
 To reproduce the static site, run `python3 scripts/build-pages.py` and `python3 scripts/build-pages.py --check`. The generated `docs/` directory is the Pages publishing source (`main`, `/docs`). To exercise the actual static path locally, run `python3 tests/pages_e2e.py --engine chromium` (or `--engine webkit` with Playwright WebKit installed).
 
 ## Download

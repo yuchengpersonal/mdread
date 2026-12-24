@@ -2843,7 +2843,7 @@
       nativeOpen.postMessage('any');
       return;
     }
-    if (STATIC) { showOverlay($('#web-open-overlay')); return; }
+    if (STATIC) { if (!staticPickerPending) { refreshStaticPickerUI(); showOverlay($('#web-open-overlay')); } return; }
     $('#file-picker').click();
   }
 
@@ -3092,16 +3092,24 @@
     }, { passive: false });
   }
 
+  function skipStaticPath(path) {
+    return path.split('/').some(part => part.startsWith('.') || ['node_modules', '__pycache__', 'venv'].includes(part));
+  }
+
   async function usePickedFiles(input) {
     if (ANDROID) return;
     const files = new Map();
     for (const file of Array.from(input.files || [])) {
       const path = STATIC ? (file.webkitRelativePath || file.name) : file.name;
-      if (STATIC && path.split('/').some(part => part.startsWith('.') || ['node_modules', '__pycache__', 'venv'].includes(part))) continue;
+      if (STATIC && skipStaticPath(path)) continue;
       if (STATIC && files.size >= 20000) break;
       files.set(path, file);
     }
     input.value = '';
+    await applyPickedFiles(files);
+  }
+
+  async function applyPickedFiles(files) {
     const docs = Array.from(files.keys()).filter(isDocument);
     if (!docs.length) {
       toast('没有找到可阅读的 Markdown 文件');
@@ -3111,6 +3119,89 @@
         !confirm('当前文件仍有未保存的修改。确定要放弃并打开其它内容吗？')) return;
     const label = STATIC && docs[0].includes('/') ? docs[0].split('/')[0] : docs.length === 1 ? docs[0] : '已选择的文件';
     await setVirtualWorkspace(files, STATIC ? docs.slice().sort()[0] : docs.length === 1 ? docs[0] : '', label);
+  }
+
+  // Web only: native read-only pickers are an enhancement of the same
+  // in-memory File map, not a different workspace or persistence model.
+  let staticPickerPending = false;
+  let staticCompatPicker = false;
+  function canPickNative(kind) {
+    return STATIC && isSecureContext && window === window.top &&
+      typeof window[kind === 'folder' ? 'showDirectoryPicker' : 'showOpenFilePicker'] === 'function';
+  }
+  function refreshStaticPickerUI() {
+    if (!STATIC) return;
+    const file = canPickNative('file'), folder = canPickNative('folder');
+    $('#web-open-compat').classList.toggle('hidden', !file && !folder);
+    $('#web-open-compat').setAttribute('aria-pressed', String(staticCompatPicker));
+    $('#web-open-compat').textContent = staticCompatPicker ? '返回系统选择' : '兼容选择器';
+    $('#web-open-privacy').textContent = staticCompatPicker || !file || !folder
+      ? '“上传”仅为浏览器提示，文件仍在本地。' : '仅本地读取，不会上传。';
+  }
+
+  async function collectNativeFolder(root) {
+    const entries = [];
+    async function scan(dir, prefix) {
+      for await (const [name, entry] of dir.entries()) {
+        if (entries.length >= 20000) return;
+        const path = prefix + '/' + name;
+        if (skipStaticPath(path)) continue;
+        if (entry.kind === 'directory') await scan(entry, path);
+        else if (entry.kind === 'file') entries.push([path, entry]);
+      }
+    }
+    if (!skipStaticPath(root.name)) await scan(root, root.name);
+    const files = new Map();
+    // Bounded parallel metadata reads; content is still read lazily on open.
+    for (let i = 0; i < entries.length; i += 24) {
+      const batch = await Promise.all(entries.slice(i, i + 24).map(async ([path, handle]) => [path, await handle.getFile()]));
+      for (const [path, file] of batch) files.set(path, file);
+    }
+    return files;
+  }
+
+  async function openStaticPicker(kind) {
+    if (staticPickerPending) return;
+    closeOverlay($('#web-open-overlay'));
+    if (staticCompatPicker || !canPickNative(kind)) {
+      $('#' + (kind === 'folder' ? 'folder' : 'file') + '-picker').click();
+      return;
+    }
+    staticPickerPending = true;
+    let progressTimer = null;
+    const progressText = '正在读取本地文件…';
+    try {
+      let files;
+      if (kind === 'folder') {
+        const directory = await window.showDirectoryPicker({ mode: 'read' });
+        progressTimer = setTimeout(() => toast(progressText, 8000), 350);
+        files = await collectNativeFolder(directory);
+      } else {
+        const handles = await window.showOpenFilePicker({
+          multiple: true,
+          types: [{description:'Markdown', accept:{
+            'text/markdown':['.md','.markdown','.mdown','.mkd','.mkdn','.mdx'],
+            'text/plain':['.txt','.text','.rst','.org']
+          }}]
+        });
+        files = new Map();
+        for (let i = 0; i < handles.length && files.size < 20000; i += 24) {
+          const batch = await Promise.all(handles.slice(i, i + 24).map(handle => handle.getFile()));
+          for (const file of batch) {
+            if (!skipStaticPath(file.name) && files.size < 20000) files.set(file.name, file);
+          }
+        }
+      }
+      clearTimeout(progressTimer);
+      if ($('#toast').textContent === progressText) { clearTimeout(toast._timer); $('#toast').classList.add('hidden'); }
+      await applyPickedFiles(files);
+    } catch (err) {
+      if (err?.name !== 'AbortError') toast('系统选择失败，可使用兼容选择器。', 3500);
+    } finally {
+      clearTimeout(progressTimer);
+      if ($('#toast').textContent === progressText) { clearTimeout(toast._timer); $('#toast').classList.add('hidden'); }
+      staticPickerPending = false;
+    }
   }
 
   function readEntryFiles(entry, files) {
@@ -3196,8 +3287,10 @@
     $('#file-picker').addEventListener('change', (e) => usePickedFiles(e.target));
     if (STATIC) {
       const dialog = $('#web-open-overlay');
-      $('#web-open-file').addEventListener('click', () => { closeOverlay(dialog); $('#file-picker').click(); });
-      $('#web-open-folder').addEventListener('click', () => { closeOverlay(dialog); $('#folder-picker').click(); });
+      $('#web-open-file').addEventListener('click', () => openStaticPicker('file'));
+      $('#web-open-folder').addEventListener('click', () => openStaticPicker('folder'));
+      $('#web-open-compat').addEventListener('click', () => { staticCompatPicker = !staticCompatPicker; refreshStaticPickerUI(); });
+      refreshStaticPickerUI();
       $('#folder-picker').addEventListener('change', e => usePickedFiles(e.target));
       $('#web-open-cancel').addEventListener('click', () => closeOverlay(dialog));
       $('#web-open-demo').addEventListener('click', async () => {

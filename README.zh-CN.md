@@ -25,6 +25,8 @@
 
 纯前端模式只在当前标签页内处理文件内容与文件名，不上传、不向浏览器存储写入文档数据，也不自动加载外部图片；本地相对图片可通过选择包含图片的文件夹读取。**刷新或关闭前请先下载修改后的副本**。网页版不覆盖原文件，也不监控磁盘变更。网站静态资源由 GitHub Pages 提供，无需登录、Python 或后端 API。
 
+支持时优先使用系统只读文件／文件夹选择器，始终保留兼容选择器；浏览器的“上传”字样仅是本地读取授权提示，不会保存文件访问句柄。
+
 运行 `python3 scripts/build-pages.py` 可重新生成静态站点，`python3 scripts/build-pages.py --check` 校验生成内容。GitHub Pages 使用 `main` 分支的 `/docs`。本地端到端测试：`python3 tests/pages_e2e.py --engine chromium`（安装 WebKit 后也可指定 `--engine webkit`）。
 
 ## 下载
