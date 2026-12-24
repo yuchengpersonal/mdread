@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-scheme="light" data-font="sans">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>mdread</title>
+<script src="/view/boot.js"></script>
+<link rel="icon" type="image/svg+xml" href="/view/icon.svg" />
+<link rel="stylesheet" href="/view/vendor/katex.min.css" />
+<link rel="stylesheet" href="/view/vendor/hljs-github.min.css" id="hljs-light" />
+<link rel="stylesheet" href="/view/vendor/hljs-github-dark.min.css" id="hljs-dark" media="not all" />
+<link rel="stylesheet" href="/view/style.css" />
+</head>
+<body class="no-document sidebar-hidden">
+<div id="app">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="icon-btn topbar-menu" id="btn-menu" title="显示文件 (b)" aria-label="文件" aria-expanded="false" aria-controls="sidebar">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
+      </button>
+      <button class="icon-btn document-tool" id="btn-home" type="button" title="阅读首页" aria-label="阅读首页">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>
+      </button>
+      <div class="doc-context" id="crumb">
+        <span class="doc-title" id="crumb-name">mdread</span>
+      </div>
+    </div>
+
+    <div class="topbar-tools" role="group" aria-label="文档工具">
+      <button class="icon-btn document-tool" id="btn-find" title="查找当前文档 (⌘F)" aria-label="查找当前文档" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>
+      </button>
+      <button class="icon-btn document-tool" id="btn-edit" title="编辑源码 (e)" aria-label="编辑源码" aria-pressed="false" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4.5L20 8.5 15.5 4 4 15.5V20Z"/><path d="m13.8 5.7 4.5 4.5"/></svg>
+      </button>
+      <button class="icon-btn document-tool" id="btn-export" title="导出 PDF" aria-label="导出 PDF" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>
+      </button>
+      <span class="tool-divider document-tool" aria-hidden="true"></span>
+      <div class="display-control">
+        <button class="icon-btn display-trigger" id="btn-display" type="button" title="显示设置" aria-label="显示设置" aria-haspopup="dialog" aria-expanded="false" aria-controls="display-popover">Aa</button>
+        <div class="display-popover hidden" id="display-popover" role="dialog" aria-label="显示设置">
+          <div class="appearance-controls compact" data-theme-controls></div>
+          <div class="popover-divider"></div>
+          <div class="quick-row">
+            <span class="quick-label">字号</span>
+            <div data-stepper="fontSize"></div>
+          </div>
+          <div class="quick-row">
+            <span class="quick-label">阅读宽度</span>
+            <output class="width-status" id="popup-width">720 px</output>
+          </div>
+          <div data-width-options></div>
+          <div class="popover-divider"></div>
+          <button class="popover-link" id="btn-settings" type="button">更多阅读设置… <kbd>⌘,</kbd></button>
+        </div>
+      </div>
+      <button class="icon-btn outline-trigger" id="btn-outline" type="button" title="显示文档大纲 (o)" aria-label="文档大纲" aria-expanded="false" aria-controls="pane-outline" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M14.5 4v16M6.5 9h4.5m-4.5 3h4.5m-4.5 3H9m8.5-6h.5m-.5 3h.5m-.5 3h.5"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <aside id="sidebar" class="sidebar" aria-labelledby="files-label" inert>
+    <div class="side-head">
+      <h2 id="files-label">文件</h2>
+      <div class="side-head-actions">
+        <button class="icon-btn" id="btn-open-side" title="打开文件或文件夹" aria-label="打开文件或文件夹">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button class="icon-btn side-close" id="btn-side-close" title="隐藏文件" aria-label="隐藏文件">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div id="pane-files" class="side-pane">
+      <div class="tree-tools">
+        <label class="search-field" for="tree-filter">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>
+          <input id="tree-filter" type="text" placeholder="筛选文件" aria-label="筛选文件名" autocomplete="off" spellcheck="false" />
+        </label>
+      </div>
+      <div class="workspace">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7a2 2 0 0 1 2-2H10l2 2h6.5a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>
+        <strong id="root-name"></strong>
+      </div>
+      <ul id="tree" class="tree" aria-label="工作区文件"></ul>
+      <ul id="tree-results" class="tree" aria-label="文件筛选结果" hidden></ul>
+      <div id="tree-empty" class="empty hidden">尚未选择文件或文件夹</div>
+    </div>
+
+    <div class="side-foot">
+      <span id="index-status" role="status"></span>
+      <button class="text-btn hidden" id="btn-return-workspace" type="button">返回本地工作区</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div id="find-bar" class="find-bar hidden" role="search" aria-label="查找当前文档">
+      <svg class="find-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>
+      <input id="find-input" type="text" placeholder="在当前文档中查找" autocomplete="off" spellcheck="false" aria-label="查找文字" />
+      <span id="find-count" class="find-count" aria-live="polite">0/0</span>
+      <button class="icon-btn small" id="find-prev" type="button" title="上一个 (⇧⌘G)" aria-label="上一个匹配">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 6-6 6 6"/></svg>
+      </button>
+      <button class="icon-btn small" id="find-next" type="button" title="下一个 (⌘G)" aria-label="下一个匹配">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 10 6 6 6-6"/></svg>
+      </button>
+      <button class="icon-btn small" id="find-close" type="button" title="关闭 (Esc)" aria-label="关闭查找">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+
+    <div id="save-error" class="save-error hidden" role="alert">
+      <span class="save-error-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 8v5M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg>
+      </span>
+      <span id="save-error-message"></span>
+      <div class="save-error-actions">
+        <button class="btn ghost small" id="btn-retry-save" type="button">重试保存</button>
+        <button class="btn secondary small" id="btn-download-draft" type="button">下载草稿</button>
+        <button class="btn ghost small" id="btn-reload-doc" type="button">重新载入</button>
+      </div>
+    </div>
+
+    <div class="read-area" id="read-area">
+      <div id="editor-wrap" class="editor-wrap hidden">
+        <div class="editor-bar">
+          <div class="editor-context">
+            <strong class="editor-kicker">Markdown 源码</strong>
+            <span class="editor-hint" id="editor-hint" role="status" aria-live="polite"></span>
+          </div>
+          <div class="editor-actions">
+            <button class="btn ghost small" id="btn-editor-download" type="button">下载副本</button>
+            <button class="btn secondary small" id="btn-save" type="button">保存</button>
+            <button class="btn primary small" id="btn-preview" type="button">完成</button>
+          </div>
+        </div>
+        <div class="editor-canvas">
+          <textarea id="editor" spellcheck="false" aria-label="Markdown 源码编辑器"></textarea>
+        </div>
+      </div>
+
+      <article id="content" class="markdown-body"></article>
+
+      <section id="welcome" class="welcome">
+        <div class="welcome-intro">
+          <img class="welcome-mark" src="/view/icon.svg" alt="" width="48" height="48" />
+          <h1>打开文档</h1>
+          <p class="welcome-hint">也可以将文件或文件夹拖入窗口。</p>
+          <button class="btn primary large welcome-open" id="btn-open" type="button" title="打开文件或文件夹" aria-label="打开文件或文件夹">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 17V7a2 2 0 0 1 2-2H10l2 2h6a2 2 0 0 1 2 2v1m-2 9H6a2 2 0 0 1-1.9-2.7l1.5-4a2 2 0 0 1 1.9-1.3h12a1.5 1.5 0 0 1 1.4 2.1l-1.5 4.5A2 2 0 0 1 18 19z"/></svg>
+            打开…
+          </button>
+        </div>
+        <div id="recent-wrap" class="recent hidden">
+          <div class="recent-head">
+            <h2>最近阅读</h2>
+            <button class="text-btn quiet" id="btn-clear-recent" type="button">清除</button>
+          </div>
+          <ul id="recent-list"></ul>
+        </div>
+      </section>
+
+      <button class="to-top hidden" id="btn-to-top" type="button" title="回到顶部 (g)" aria-label="回到顶部">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg>
+      </button>
+    </div>
+
+  </main>
+
+  <nav class="outline-pane" id="pane-outline" aria-labelledby="outline-label" inert>
+    <div class="outline-head">
+      <h2 id="outline-label">文档大纲</h2>
+      <button class="icon-btn small outline-close" id="btn-outline-close" type="button" title="隐藏大纲" aria-label="隐藏大纲">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <ul id="outline" class="outline"></ul>
+  </nav>
+</div>
+
+<div id="panel-backdrop" class="panel-backdrop" aria-hidden="true"></div>
+
+<div class="drop-overlay" id="drop-overlay" aria-hidden="true">
+  <div class="drop-card">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
+    <strong>松开以打开</strong>
+    <span>Markdown 文件，或包含文档的文件夹</span>
+  </div>
+</div>
+
+<!-- 浏览器模式的 PDF 预览；Mac App 会在同一个主窗口上叠加原生 PDFKit 视图 -->
+<div class="overlay hidden" id="pdf-export-overlay" role="dialog" aria-modal="true" aria-label="PDF 预览">
+  <div class="pdf-export-panel">
+    <div class="pdf-export-bar">
+      <div class="pdf-export-title"><strong>PDF 预览</strong><span id="pdf-export-status">正在准备文档…</span></div>
+      <button class="btn primary small" id="pdf-export-save" type="button" disabled>保存 PDF…</button>
+      <button class="icon-btn small" id="pdf-export-close" type="button" aria-label="关闭 PDF 预览">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div id="pdf-export-loading" class="pdf-export-loading"><span class="spinner" aria-hidden="true"></span><span>正在生成 PDF 预览…</span></div>
+    <iframe id="pdf-export-frame" class="pdf-export-frame hidden" title="PDF 文档预览"></iframe>
+  </div>
+</div>
+
+<!-- 阅读设置 -->
+<div class="overlay hidden" id="settings-overlay" role="dialog" aria-modal="true" aria-label="阅读设置">
+  <div class="panel settings-panel">
+    <header class="dialog-head">
+      <div>
+        <h2>阅读设置</h2>
+      </div>
+      <button class="icon-btn" id="btn-close-settings-x" type="button" aria-label="关闭设置">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <div class="settings-body">
+      <section class="settings-section">
+        <div class="appearance-controls" data-theme-controls></div>
+      </section>
+
+      <section class="settings-section">
+        <div class="section-head"><h3>排版</h3></div>
+        <label class="setting-row" for="opt-font">
+          <span class="setting-label">字体</span>
+          <select id="opt-font">
+            <option value="sans">无衬线</option>
+            <option value="serif">衬线</option>
+            <option value="mono">等宽</option>
+          </select>
+        </label>
+        <div class="setting-row">
+          <span class="setting-label">正文字号</span>
+          <div data-stepper="fontSize"></div>
+        </div>
+        <div class="setting-row">
+          <span class="setting-label">行高</span>
+          <div data-stepper="lineHeight"></div>
+        </div>
+        <div class="setting-row setting-width">
+          <label class="setting-label" for="opt-width">阅读宽度</label>
+          <div class="width-controls">
+            <div data-width-options></div>
+            <div class="width-input">
+              <input id="opt-width" type="number" min="480" max="1200" step="1" inputmode="numeric" placeholder="适宽" title="自定义宽度 · 480–1200 px" aria-label="自定义阅读宽度（像素）" />
+              <span aria-hidden="true">px</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="settings-secondary">
+        <section class="settings-section">
+          <div class="section-head"><h3>正文颜色</h3></div>
+          <label class="setting-row" for="opt-heading-color">
+            <span class="setting-label"><span class="reading-color-sample heading-color-sample" aria-hidden="true"></span>标题</span>
+            <select id="opt-heading-color">
+              <option value="theme">跟随主题</option>
+              <option value="teal">蓝青</option>
+              <option value="green">墨绿</option>
+              <option value="blue">靛蓝</option>
+              <option value="violet">紫色</option>
+              <option value="neutral">中性</option>
+            </select>
+          </label>
+          <label class="setting-row" for="opt-code-color">
+            <span class="setting-label"><span class="reading-color-sample code-color-sample" aria-hidden="true"></span>行内代码</span>
+            <select id="opt-code-color">
+              <option value="theme">跟随主题</option>
+              <option value="teal">蓝青</option>
+              <option value="green">墨绿</option>
+              <option value="blue">靛蓝</option>
+              <option value="violet">紫色</option>
+              <option value="neutral">中性</option>
+            </select>
+          </label>
+        </section>
+
+        <section class="settings-section">
+          <div class="section-head"><h3>阅读</h3></div>
+          <label class="setting-row setting-toggle">
+            <span class="setting-label"><span>代码行号</span><small>在代码块左侧显示行号</small></span>
+            <span class="switch"><input id="opt-lineno" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></span>
+          </label>
+          <label class="setting-row setting-toggle">
+            <span class="setting-label"><span>自动刷新</span><small>磁盘上的文档或目录有变化时自动更新阅读界面</small></span>
+            <span class="switch"><input id="opt-autoreload" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></span>
+          </label>
+        </section>
+      </div>
+    </div>
+    <footer class="dialog-foot">
+      <div class="settings-footer-links">
+        <button class="text-btn quiet" id="btn-help" type="button">键盘快捷键</button>
+        <span class="settings-version" id="settings-version">mdread</span>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn ghost" id="btn-reset-settings" type="button">恢复默认</button>
+        <button class="btn primary" id="btn-close-settings" type="button">完成</button>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<!-- 快捷键 -->
+<div class="overlay hidden" id="help-overlay" role="dialog" aria-modal="true" aria-label="快捷键说明">
+  <div class="panel help-panel">
+    <header class="dialog-head">
+      <div>
+        <h2>键盘快捷键</h2>
+        <p>手不离键盘，也能安静地读完一篇。</p>
+      </div>
+      <button class="icon-btn" id="btn-close-help-x" type="button" aria-label="关闭快捷键">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <div class="help-grid">
+      <section>
+        <h3>导航</h3>
+        <div class="shortcut-row"><span class="keys"><kbd>⌘</kbd><kbd>F</kbd></span><span>查找当前文档</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>⌘</kbd><kbd>G</kbd></span><span>下一个匹配</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd></span><span>上一个匹配</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>j</kbd><kbd>k</kbd></span><span>向下 / 向上滚动</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>g</kbd><kbd>G</kbd></span><span>回到顶部 / 底部</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>n</kbd><kbd>p</kbd></span><span>下一篇 / 上一篇</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>/</kbd></span><span>筛选工作区文件</span></div>
+      </section>
+      <section>
+        <h3>阅读</h3>
+        <div class="shortcut-row"><span class="keys"><kbd>+</kbd><kbd>−</kbd></span><span>放大 / 缩小字号</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>⌘</kbd><kbd>+</kbd><kbd>−</kbd></span><span>调整阅读宽度</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>⌘</kbd><kbd>0</kbd></span><span>恢复默认宽度</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>w</kbd></span><span>页面适宽</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>t</kbd></span><span>循环切换主题</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>b</kbd></span><span>显示 / 隐藏文件</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>o</kbd></span><span>显示 / 隐藏文档大纲</span></div>
+        <div class="shortcut-row"><span class="keys">触控板</span><span>双指捏合调整宽度</span></div>
+      </section>
+      <section>
+        <h3>编辑</h3>
+        <div class="shortcut-row"><span class="keys"><kbd>e</kbd></span><span>编辑当前源码</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>⌘</kbd><kbd>S</kbd></span><span>立即保存</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>Esc</kbd></span><span>返回阅读 / 关闭弹层</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>⌘</kbd><kbd>,</kbd></span><span>阅读设置</span></div>
+        <div class="shortcut-row"><span class="keys"><kbd>?</kbd></span><span>显示这份快捷键</span></div>
+      </section>
+    </div>
+    <footer class="dialog-foot">
+      <span class="help-note">输入内容时会自动保存；按 <kbd>⌘</kbd><kbd>S</kbd> 可立即保存。</span>
+      <div class="dialog-actions"><button class="btn primary" id="btn-close-help" type="button">知道了</button></div>
+    </footer>
+  </div>
+</div>
+
+<!-- 图片放大 -->
+<div class="overlay hidden" id="lightbox" role="dialog" aria-modal="true" aria-label="图片预览" tabindex="0"><img id="lightbox-img" alt="" /></div>
+
+<!-- 流程图放大 -->
+<div class="overlay hidden" id="diagram-overlay" role="dialog" aria-modal="true" aria-label="放大查看流程图">
+  <div class="diagram-panel">
+    <div class="diagram-bar">
+      <span>流程图</span>
+      <div class="diagram-tools">
+        <div class="stepper diagram-zoom" role="group" aria-label="流程图缩放">
+          <button id="diagram-zoom-out" type="button" aria-label="缩小流程图">−</button>
+          <output id="diagram-zoom-label" aria-label="当前缩放倍率">100%</output>
+          <button id="diagram-zoom-in" type="button" aria-label="放大流程图">+</button>
+        </div>
+        <button class="btn ghost small" id="diagram-zoom-reset" type="button" aria-pressed="true">适合窗口</button>
+        <button class="icon-btn small" id="btn-close-diagram" type="button" aria-label="关闭流程图">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="diagram-canvas" id="diagram-canvas" role="region" aria-label="图表画布" tabindex="0">
+      <div class="diagram-frame" id="diagram-frame"><div class="diagram-stage" id="diagram-stage"></div></div>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+<input id="file-picker" class="hidden" type="file" accept=".md,.markdown,.mdown,.mkd,.mkdn,.mdx,.txt,.text,.rst,.org" multiple />
+
+<script src="/view/vendor/marked.min.js"></script>
+<script src="/view/vendor/purify.min.js"></script>
+<script src="/view/vendor/hljs.min.js"></script>
+<script src="/view/vendor/katex.min.js"></script>
+<script src="/view/vendor/katex-auto-render.min.js"></script>
+<script src="/view/app.js"></script>
+</body>
+</html>

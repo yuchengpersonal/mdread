@@ -1,0 +1,135 @@
+.android-reader {
+  --font-ui: Roboto, "Noto Sans CJK SC", "Noto Sans", system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.android-reader #btn-edit,
+.android-reader .tool-divider,
+.android-reader #btn-help,
+.android-reader .popover-link kbd {
+  display: none !important;
+}
+
+.android-reader .topbar {
+  touch-action: manipulation;
+}
+
+.android-reader .topbar .icon-btn:active:not(:disabled) {
+  transform: none;
+  background: var(--accent-soft);
+}
+
+.android-reader .icon-btn {
+  min-width: 48px;
+  min-height: 48px;
+}
+.android-reader .appearance-modes button,
+.android-reader .theme-tabs button,
+.android-reader .stepper button,
+.android-reader .width-options button,
+.android-reader .popover-link {
+  min-height: 44px;
+}
+.android-reader .stepper button { width: 44px; }
+.android-reader .welcome-open.btn { min-height: 48px; }
+.android-reader .tree-tools .search-field { min-height: 44px; }
+.android-reader #btn-export[aria-busy="true"] { opacity: 0.55; }
+.android-reader #btn-close-image {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.android-reader .mermaid-expand {
+  opacity: 1;
+  width: 44px;
+  height: 44px;
+  top: 6px;
+  right: 6px;
+}
+.android-reader .markdown-body .mermaid-block {
+  padding-top: 56px;
+}
+.android-reader .diagram-canvas {
+  touch-action: pan-x pan-y;
+}
+.android-reader .markdown-body ul.tasks li > input[type="checkbox"]:disabled {
+  cursor: default;
+}
+.android-reader .tree .node,
+.android-reader .outline li a {
+  min-height: 44px;
+}
+.android-reader #tree-filter,
+.android-reader #find-input {
+  font-size: 16px;
+}
+.android-reader .outline li a {
+  display: flex;
+  align-items: center;
+}
+
+@media (max-width: 820px) {
+  .android-reader { --topbar-h: 56px; }
+  .android-reader .topbar { padding-inline: 6px; gap: 4px; }
+  .android-reader .topbar-tools { gap: 2px; }
+  .android-reader #btn-home { display: none !important; }
+  .android-reader .doc-context { padding-inline: 3px; }
+  .android-reader .display-popover {
+    width: min(390px, calc(100vw - 16px));
+    max-height: calc(100dvh - var(--topbar-h) - 12px);
+  }
+  .android-reader .markdown-body {
+    --page-gutter: 18px;
+    padding-top: 29px;
+  }
+  .android-reader .markdown-body h1 { font-size: clamp(1.75em, 7.4vw, 2.3em); }
+  .android-reader .settings-body .theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .android-reader .find-bar { gap: 2px; padding-inline: 8px; }
+  .android-reader .find-bar .icon-btn { min-width: 44px; min-height: 44px; }
+  .android-reader .diagram-bar { gap: 4px; padding: 6px 8px 6px 12px; }
+  .android-reader .diagram-bar > span { flex: none; white-space: nowrap; }
+  .android-reader .diagram-tools { gap: 4px; }
+  .android-reader .diagram-tools .btn,
+  .android-reader .diagram-tools .icon-btn { min-width: 44px; min-height: 44px; }
+  .android-reader .diagram-zoom { gap: 0; }
+  .android-reader .diagram-zoom output { min-width: 38px; }
+}
+
+@media (max-width: 560px) {
+  .android-reader .setting-width,
+  .android-reader #display-popover .quick-row:has(#popup-width),
+  .android-reader #display-popover .width-options {
+    display: none;
+  }
+}
+
+@media print {
+  .android-reader[data-theme] {
+    --table-stripe: #f5f7f9;
+    --note: #2f5fd0;
+    --note-bg: #f1f5ff;
+    --tip: #22764a;
+    --tip-bg: #f0faf4;
+    --important: #6b46c1;
+    --important-bg: #f7f3ff;
+    --warning: #9a5b00;
+    --warning-bg: #fff8e8;
+    --caution: #b4232f;
+    --caution-bg: #fff2f2;
+  }
+  .android-reader .markdown-body {
+    padding-top: 0;
+  }
+  .android-reader .markdown-body mark.doc-find-hit {
+    background: transparent;
+    color: inherit;
+    outline: none;
+  }
+  .android-reader .markdown-body .mermaid-block svg .doc-find-hit {
+    fill: #17324b !important;
+    stroke: none;
+  }
+}

@@ -1,0 +1,32 @@
+# macOS metadata
+.DS_Store
+._*
+
+# Python caches and local environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Rebuildable applications, release archives and backups
+*.app/
+*.bundle/
+*.zip
+*.tar.gz
+/build/cache/
+/.mdread-build.*/
+/.mdread-*-package.zip
+/tmp/
+
+# Generated release verification files
+/reports/**/screenshots/
+/reports/*/SHA256SUMS.txt
+
+# Local configuration and runtime output
+.env
+.env.*
+!.env.example
+*.log
